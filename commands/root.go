@@ -143,7 +143,11 @@ func initConfig() {
 	if err == nil && cmd.Name() == "mode" && modeProfile == "" {
 		return
 	}
-	loadConfig()
+	if err == nil && cmd.Annotations[constants.NoDefaultConfigAnnotation] == "true" {
+		loadExistingConfig()
+	} else {
+		loadConfig()
+	}
 	if modeProfile != "" {
 		applyModeProfile()
 	}
@@ -194,6 +198,29 @@ func loadConfig() {
 		} else {
 			fail("Init", err)
 		}
+	}
+}
+
+// loadExistingConfig reads the config file given with --config, or the
+// default one if it exists, and never creates one.
+func loadExistingConfig() {
+	path := cfgFile
+	if path == "" {
+		home := homedir.HomeDir()
+		if home == "" {
+			fail("Init", errors.New("home directory not found"))
+		}
+		path = filepath.Join(home, ".shipyard", "config.yaml")
+	}
+	if _, err := os.Stat(path); err != nil {
+		fail("Init", fmt.Errorf("config file %s not found (run `shipyard telepresence connect` again): %w", path, err))
+	}
+	viper.SetConfigFile(path)
+	if err := viper.ReadInConfig(); err != nil {
+		if errors.As(err, &viper.ConfigParseError{}) {
+			fail("Init", errConfigParse)
+		}
+		fail("Init", err)
 	}
 }
 

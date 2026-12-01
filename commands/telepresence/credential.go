@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/shipyard/shipyard-cli/constants"
 	"github.com/shipyard/shipyard-cli/pkg/client"
 	"github.com/shipyard/shipyard-cli/pkg/k8s"
 )
@@ -18,9 +19,11 @@ import (
 // when one does. Hidden: people don't run it themselves.
 func NewCredentialCmd(c client.Client) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:          "credential",
-		Short:        "Print a Kubernetes exec credential for an environment",
-		Hidden:       true,
+		Use:    "credential",
+		Short:  "Print a Kubernetes exec credential for an environment",
+		Hidden: true,
+		// Run by telepresence's daemon: report a missing config, never create one
+		Annotations:  map[string]string{constants.NoDefaultConfigAnnotation: "true"},
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
