@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -276,6 +277,8 @@ func TestTelepresenceCredentialPluginArgs(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Reset()
 	viper.Set("api_url", "https://shipyard.example.com/api/v1")
+	viper.Set("api_token", "config-token")
+	t.Setenv("SHIPYARD_API_TOKEN", "")
 
 	plugin, err := TelepresenceCredentialPlugin("env-id", "my-org")
 	if err != nil {
@@ -287,11 +290,25 @@ func TestTelepresenceCredentialPluginArgs(t *testing.T) {
 	if got, want := strings.Join(plugin.Args, " "), "telepresence credential --env env-id --org my-org"; got != want {
 		t.Errorf("args %q, want %q", got, want)
 	}
-	if plugin.Env["SHIPYARD_API_URL"] != "https://shipyard.example.com/api/v1" {
-		t.Errorf("env %v", plugin.Env)
+	want := map[string]string{
+		"SHIPYARD_API_URL": "https://shipyard.example.com/api/v1",
+		// From the config file: the daemon's own SHIPYARD_API_TOKEN is masked
+		"SHIPYARD_API_TOKEN": "",
+		tokenHashEnv:         tokenHash("config-token"),
+	}
+	if !maps.Equal(plugin.Env, want) {
+		t.Errorf("env %v, want %v", plugin.Env, want)
+	}
+	for _, v := range plugin.Env {
+		if strings.Contains(v, "config-token") {
+			t.Errorf("plugin env carries the API token: %v", plugin.Env)
+		}
 	}
 
+	// A token from the environment isn't masked or written down: the plugin
+	// checks the daemon's against its hash. The default API URL is pinned.
 	viper.Reset()
+	t.Setenv("SHIPYARD_API_TOKEN", "env-token")
 	plugin, err = TelepresenceCredentialPlugin("env-id", "")
 	if err != nil {
 		t.Fatal(err)
@@ -299,13 +316,9 @@ func TestTelepresenceCredentialPluginArgs(t *testing.T) {
 	if got, want := strings.Join(plugin.Args, " "), "telepresence credential --env env-id"; got != want {
 		t.Errorf("args %q, want %q", got, want)
 	}
-	if got := plugin.Env["SHIPYARD_API_URL"]; got != "https://shipyard.build/api/v1" || len(plugin.Env) != 1 {
-		t.Errorf("env %v, want the default API URL pinned", plugin.Env)
-	}
-	for _, v := range plugin.Env {
-		if strings.Contains(strings.ToLower(v), "token") {
-			t.Errorf("plugin env carries a token: %v", plugin.Env)
-		}
+	want = map[string]string{"SHIPYARD_API_URL": "https://shipyard.build/api/v1", tokenHashEnv: tokenHash("env-token")}
+	if !maps.Equal(plugin.Env, want) {
+		t.Errorf("env %v, want %v", plugin.Env, want)
 	}
 
 	// A relative --config is made absolute: telepresence's daemon runs the
@@ -319,5 +332,45 @@ func TestTelepresenceCredentialPluginArgs(t *testing.T) {
 	wd, _ := os.Getwd()
 	if got, want := strings.Join(plugin.Args, " "), "telepresence credential --env env-id --config "+filepath.Join(wd, "config.yaml"); got != want {
 		t.Errorf("args %q, want %q", got, want)
+	}
+}
+
+// Without an API token there is nothing to refresh with: connect fails early.
+func TestTelepresenceCredentialPluginNeedsAToken(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Reset()
+	t.Setenv("SHIPYARD_API_TOKEN", "")
+	if _, err := TelepresenceCredentialPlugin("env-id", ""); err == nil {
+		t.Fatal("no error without an API token")
+	}
+}
+
+// The plugin sends only the token connect used, never one the daemon picked
+// up elsewhere (another mode's endpoint).
+func TestCheckPluginToken(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Reset()
+
+	t.Setenv("SHIPYARD_API_TOKEN", "prod-token")
+	os.Unsetenv(tokenHashEnv)
+	if err := CheckPluginToken(); err != nil {
+		t.Errorf("not run as a plugin: %v", err)
+	}
+
+	t.Setenv(tokenHashEnv, tokenHash("prod-token"))
+	if err := CheckPluginToken(); err != nil {
+		t.Errorf("same token refused: %v", err)
+	}
+
+	t.Setenv(tokenHashEnv, tokenHash("qa-token"))
+	if err := CheckPluginToken(); err == nil {
+		t.Error("another token accepted")
+	}
+
+	// From the config file, with the daemon's variable masked
+	t.Setenv("SHIPYARD_API_TOKEN", "")
+	viper.Set("api_token", "qa-token")
+	if err := CheckPluginToken(); err != nil {
+		t.Errorf("config token refused: %v", err)
 	}
 }

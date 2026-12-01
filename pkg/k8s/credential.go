@@ -1,7 +1,10 @@
 package k8s
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +21,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
+	"github.com/shipyard/shipyard-cli/auth"
 	"github.com/shipyard/shipyard-cli/pkg/client"
 )
 
@@ -147,16 +151,28 @@ func tokenExpiry(token string) (time.Time, bool) {
 	return time.Unix(*claims.Exp, 0), true
 }
 
+// tokenHashEnv names the plugin's environment variable holding the SHA-256 of
+// the API token connect used: the plugin refuses to send any other token.
+// A hash of a random API token gives nothing away; the token itself is never
+// written to the kubeconfig.
+const tokenHashEnv = "SHIPYARD_CREDENTIAL_TOKEN_SHA256"
+
 // TelepresenceCredentialPlugin is the plugin a telepresence kubeconfig for
 // envID runs: this executable's hidden `telepresence credential` command,
 // with the org, config file and API URL this run uses. The plugin runs later,
-// in telepresence's daemon, whose environment may not match this one. The API
-// token isn't passed: it comes from the config file or the daemon's
-// environment, as for any other command.
+// in telepresence's daemon, whose environment may not match this one (it may
+// have started under another mode). So the API URL is always pinned; a token
+// read from the config file is read from there again, not from the daemon's
+// SHIPYARD_API_TOKEN; and the plugin checks it holds the same token as this
+// run (tokenHashEnv), so it never sends one endpoint's token to another.
 func TelepresenceCredentialPlugin(envID, org string) (CredentialPlugin, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return CredentialPlugin{}, fmt.Errorf("failed to find the shipyard executable: %w", err)
+	}
+	token, err := auth.APIToken()
+	if err != nil {
+		return CredentialPlugin{}, err
 	}
 	args := []string{"telepresence", "credential", "--env", envID}
 	if org != "" {
@@ -169,12 +185,40 @@ func TelepresenceCredentialPlugin(envID, org string) (CredentialPlugin, error) {
 		}
 		args = append(args, "--config", cfg)
 	}
-	// Always pinned, the default included: the daemon may have started with
-	// another SHIPYARD_API_URL (another mode), and must not send this
-	// endpoint's API token there.
+
 	apiURL := viper.GetString("api_url")
 	if apiURL == "" {
 		apiURL = defaultAPIURL
 	}
-	return CredentialPlugin{Command: exe, Args: args, Env: map[string]string{"SHIPYARD_API_URL": apiURL}}, nil
+	env := map[string]string{"SHIPYARD_API_URL": apiURL, tokenHashEnv: tokenHash(token)}
+	if os.Getenv("SHIPYARD_API_TOKEN") == "" {
+		// The token came from the config file: an empty variable makes the
+		// plugin read it there too (auth.APIToken)
+		env["SHIPYARD_API_TOKEN"] = ""
+	}
+	return CredentialPlugin{Command: exe, Args: args, Env: env}, nil
+}
+
+// CheckPluginToken refuses an API token other than the one connect used,
+// when this process runs as a credential plugin (tokenHashEnv set).
+func CheckPluginToken() error {
+	want, ok := os.LookupEnv(tokenHashEnv)
+	if !ok {
+		return nil
+	}
+	token, err := auth.APIToken()
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare([]byte(tokenHash(token)), []byte(want)) != 1 {
+		return errors.New("the Shipyard API token here is not the one telepresence connected with " +
+			"(telepresence's daemon may have started under another mode or token); " +
+			"run `telepresence quit -s` and connect again")
+	}
+	return nil
+}
+
+func tokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }

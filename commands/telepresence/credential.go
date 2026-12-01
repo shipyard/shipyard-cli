@@ -27,6 +27,9 @@ func NewCredentialCmd(c client.Client) *cobra.Command {
 			// Its own flag, not viper's "env" key: connect binds that one to
 			// its flag, and only one command runs per process anyway.
 			id, _ := cmd.Flags().GetString("env")
+			if err := k8s.CheckPluginToken(); err != nil {
+				return err
+			}
 			out, err := k8s.ExecCredential(c, id, time.Now())
 			if err != nil {
 				return fmt.Errorf("failed to get a token for environment %s: %w", id, err)
