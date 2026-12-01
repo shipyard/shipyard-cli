@@ -86,7 +86,11 @@ func (t *TelepresenceTool) executeTelepresenceConnect(params json.RawMessage) (s
 	}
 
 	// Get kubeconfig for the environment
-	k, err := k8s.NewConfig(t.client, toolParams.EnvironmentID)
+	plugin, err := k8s.TelepresenceCredentialPlugin(toolParams.EnvironmentID, t.client.OrgLookupFn())
+	if err != nil {
+		return "", err
+	}
+	k, err := k8s.NewConfig(t.client, toolParams.EnvironmentID, plugin)
 	if err != nil {
 		return "", errors.ParseHTTPError("telepresence_connect", err, toolParams.EnvironmentID)
 	}

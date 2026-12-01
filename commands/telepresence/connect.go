@@ -17,6 +17,7 @@ func NewTelepresenceCmd(c client.Client) *cobra.Command {
 		Use: "telepresence",
 	}
 	cmd.AddCommand(NewConnectCmd(c))
+	cmd.AddCommand(NewCredentialCmd(c))
 	return cmd
 }
 
@@ -46,7 +47,11 @@ func connect(c client.Client) error {
 	}
 
 	id := viper.GetString("env")
-	k, err := k8s.NewConfig(c, id)
+	plugin, err := k8s.TelepresenceCredentialPlugin(id, c.OrgLookupFn())
+	if err != nil {
+		return err
+	}
+	k, err := k8s.NewConfig(c, id, plugin)
 	if err != nil {
 		return err
 	}

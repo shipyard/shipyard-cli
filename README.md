@@ -409,6 +409,14 @@ shipyard telepresence connect --env {environment_uuid}
 From there, you'll be able to communicate directly with all pods in the namespace.  You _may_ have to use the
 namespace hostname to communicate with services, which you can get via `telepresence status` under the Namespace field.  For example, to communicate with redis, you'd use redis.shipyard-app-build-{uuid}
 
+Environment tokens expire after an hour. The kubeconfig this writes (`~/.shipyard/kubeconfig`) holds no token: telepresence runs
+`shipyard telepresence credential` for a new one whenever the last expires, so a session can run all day. That command uses the
+same API URL and API token as the connect did: a token from your config file is read from there again, and one from
+`SHIPYARD_API_TOKEN` must still be in the environment telepresence's daemon started with. If it isn't (the daemon started
+under another mode or token), run `telepresence quit -s` and connect again.
+
+`exec`, `logs` and `port-forward` fetch a new token each time they start, and a session that started keeps running after its token expires.
+
 
 ## Build executable from code:
 
