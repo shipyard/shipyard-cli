@@ -299,8 +299,8 @@ func TestTelepresenceCredentialPluginArgs(t *testing.T) {
 	if got, want := strings.Join(plugin.Args, " "), "telepresence credential --env env-id"; got != want {
 		t.Errorf("args %q, want %q", got, want)
 	}
-	if len(plugin.Env) != 0 {
-		t.Errorf("env %v, want none", plugin.Env)
+	if got := plugin.Env["SHIPYARD_API_URL"]; got != "https://shipyard.build/api/v1" || len(plugin.Env) != 1 {
+		t.Errorf("env %v, want the default API URL pinned", plugin.Env)
 	}
 	for _, v := range plugin.Env {
 		if strings.Contains(strings.ToLower(v), "token") {

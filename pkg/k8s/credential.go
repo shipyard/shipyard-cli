@@ -31,6 +31,10 @@ const execCredentialAPIVersion = "client.authentication.k8s.io/v1"
 // lapse.
 const credentialRefreshMargin = 2 * time.Minute
 
+// defaultAPIURL is the API every request goes to when api_url isn't set
+// (uri.CreateResourceURI).
+const defaultAPIURL = "https://shipyard.build/api/v1"
+
 // CredentialPlugin is the command a kubeconfig runs to get a fresh token for
 // an environment: this CLI, with the arguments that reach `telepresence
 // credential` and the settings it needs (org, config file, API URL). Env holds
@@ -165,9 +169,12 @@ func TelepresenceCredentialPlugin(envID, org string) (CredentialPlugin, error) {
 		}
 		args = append(args, "--config", cfg)
 	}
-	plugin := CredentialPlugin{Command: exe, Args: args}
-	if apiURL := viper.GetString("api_url"); apiURL != "" {
-		plugin.Env = map[string]string{"SHIPYARD_API_URL": apiURL}
+	// Always pinned, the default included: the daemon may have started with
+	// another SHIPYARD_API_URL (another mode), and must not send this
+	// endpoint's API token there.
+	apiURL := viper.GetString("api_url")
+	if apiURL == "" {
+		apiURL = defaultAPIURL
 	}
-	return plugin, nil
+	return CredentialPlugin{Command: exe, Args: args, Env: map[string]string{"SHIPYARD_API_URL": apiURL}}, nil
 }
