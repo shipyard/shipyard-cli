@@ -16,8 +16,12 @@ type Client struct {
 // NewConfig saves the environment's kubeconfig to the shared
 // ~/.shipyard/kubeconfig and returns its path. Only telepresence uses it;
 // logs, exec and port-forward keep the config in memory (see New).
-func NewConfig(c client.Client, envid string) (*Client, error) {
-	if err := setupKubeconfig(c, envid); err != nil {
+//
+// The saved kubeconfig holds no token: telepresence runs plugin for one, and
+// again as each expires. Tokens on current clusters last an hour, and
+// telepresence keeps making API requests for as long as it is connected.
+func NewConfig(c client.Client, envid string, plugin CredentialPlugin) (*Client, error) {
+	if err := setupKubeconfig(c, envid, plugin); err != nil {
 		return nil, err
 	}
 

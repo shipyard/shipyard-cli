@@ -14,13 +14,17 @@ import (
 )
 
 // setupKubeconfig tries to fetch a kubeconfig for a given environment and
-// save it in the default store directory. Only telepresence should call it:
-// the file is shared, so logs, exec and port-forward parse the fetched bytes
-// in memory instead (see New).
-func setupKubeconfig(c client.Client, envID string) error {
+// save it in the default store directory, its token replaced by plugin (see
+// withCredentialPlugin) so a long session can get new tokens. Only
+// telepresence should call it: the file is shared, so logs, exec and
+// port-forward parse the fetched bytes in memory instead (see New).
+func setupKubeconfig(c client.Client, envID string, plugin CredentialPlugin) error {
 	cfg, err := fetchKubeconfig(c, envID)
 	if err != nil {
 		return fmt.Errorf("failed to retrieve kubeconfig: %w", err)
+	}
+	if cfg, err = withCredentialPlugin(cfg, plugin); err != nil {
+		return err
 	}
 	if err = saveKubeconfig(cfg); err != nil {
 		return fmt.Errorf("failed to save kubeconfig: %w", err)
