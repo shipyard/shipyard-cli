@@ -287,7 +287,7 @@ func TestTelepresenceCredentialPluginArgs(t *testing.T) {
 	if !filepath.IsAbs(plugin.Command) {
 		t.Errorf("command %q is not absolute: telepresence's daemon runs it from elsewhere", plugin.Command)
 	}
-	if got, want := strings.Join(plugin.Args, " "), "telepresence credential --env env-id --org my-org"; got != want {
+	if got, want := strings.Join(plugin.Args, " "), "telepresence credential --env env-id --org=my-org"; got != want {
 		t.Errorf("args %q, want %q", got, want)
 	}
 	want := map[string]string{
@@ -313,7 +313,7 @@ func TestTelepresenceCredentialPluginArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(plugin.Args, " "), "telepresence credential --env env-id"; got != want {
+	if got, want := strings.Join(plugin.Args, " "), "telepresence credential --env env-id --org="; got != want {
 		t.Errorf("args %q, want %q", got, want)
 	}
 	want = map[string]string{"SHIPYARD_API_URL": "https://shipyard.build/api/v1", tokenHashEnv: tokenHash("env-token")}
@@ -330,7 +330,7 @@ func TestTelepresenceCredentialPluginArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	wd, _ := os.Getwd()
-	if got, want := strings.Join(plugin.Args, " "), "telepresence credential --env env-id --config "+filepath.Join(wd, "config.yaml"); got != want {
+	if got, want := strings.Join(plugin.Args, " "), "telepresence credential --env env-id --org= --config "+filepath.Join(wd, "config.yaml"); got != want {
 		t.Errorf("args %q, want %q", got, want)
 	}
 }

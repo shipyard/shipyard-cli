@@ -174,10 +174,8 @@ func TelepresenceCredentialPlugin(envID, org string) (CredentialPlugin, error) {
 	if err != nil {
 		return CredentialPlugin{}, err
 	}
-	args := []string{"telepresence", "credential", "--env", envID}
-	if org != "" {
-		args = append(args, "--org", org)
-	}
+	// Always set, empty included: the daemon's SHIPYARD_ORG may name another org
+	args := []string{"telepresence", "credential", "--env", envID, "--org=" + org}
 	if cfg := viper.ConfigFileUsed(); cfg != "" {
 		// The daemon runs the plugin from its own working directory
 		if cfg, err = filepath.Abs(cfg); err != nil {
