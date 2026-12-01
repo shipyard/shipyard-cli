@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -158,6 +159,10 @@ func TelepresenceCredentialPlugin(envID, org string) (CredentialPlugin, error) {
 		args = append(args, "--org", org)
 	}
 	if cfg := viper.ConfigFileUsed(); cfg != "" {
+		// The daemon runs the plugin from its own working directory
+		if cfg, err = filepath.Abs(cfg); err != nil {
+			return CredentialPlugin{}, fmt.Errorf("failed to resolve the config file path: %w", err)
+		}
 		args = append(args, "--config", cfg)
 	}
 	plugin := CredentialPlugin{Command: exe, Args: args}

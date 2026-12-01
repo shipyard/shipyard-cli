@@ -307,4 +307,17 @@ func TestTelepresenceCredentialPluginArgs(t *testing.T) {
 			t.Errorf("plugin env carries a token: %v", plugin.Env)
 		}
 	}
+
+	// A relative --config is made absolute: telepresence's daemon runs the
+	// plugin from another directory.
+	viper.Reset()
+	viper.SetConfigFile("config.yaml")
+	plugin, err = TelepresenceCredentialPlugin("env-id", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd, _ := os.Getwd()
+	if got, want := strings.Join(plugin.Args, " "), "telepresence credential --env env-id --config "+filepath.Join(wd, "config.yaml"); got != want {
+		t.Errorf("args %q, want %q", got, want)
+	}
 }
