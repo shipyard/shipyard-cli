@@ -895,3 +895,70 @@ func TestFailureTool_GetFailureDetails_RegistryCredentials(t *testing.T) {
 		t.Errorf("expected the registry credentials step:\n%s", out)
 	}
 }
+
+// Each next_step action core sends gets an instruction that points at what to fix. The infra, Helm and cluster
+// actions must not send the agent to the Compose file.
+func TestNextStep_Actions(t *testing.T) {
+	detail := "an error"
+	tests := []struct {
+		action, reason string
+		detail         *string
+		want           []string
+		notWant        []string
+	}{
+		{action: "fix_config", reason: "INVALID_COMPOSE_FILE", detail: &detail,
+			want: []string{"Compose file or Shipyard labels", "as the Detail line describes", "push the fix"}},
+		{action: "fix_infra", reason: "TERRAFORM_APPLY_FAILED", detail: &detail,
+			want:    []string{"Terraform", "terraform.dir", ".shipyard/helm.yml", "x-shipyard-infra", "as the Detail line describes", "ran out of memory"},
+			notWant: []string{"Shipyard labels"}},
+		{action: "fix_infra", reason: "TERRAFORM_CONFIG_INVALID",
+			want: []string{"Terraform", "push the fix"}, notWant: []string{"Detail line", "Shipyard labels"}},
+		{action: "fix_infra_timeout", reason: "TERRAFORM_TIMEOUT",
+			want: []string{"terraform.timeout", "finish sooner"}, notWant: []string{"Compose"}},
+		{action: "rebuild_then_fix", reason: "TERRAFORM_INIT_FAILED",
+			want:    []string{`rebuild_environment(environment_id="env-1")`, "fails the same way", "backend", "push the fix"},
+			notWant: []string{"Compose", "a download failed"}},
+		{action: "rebuild_then_fix", reason: "HELM_CHART_DEPENDENCY_FETCH_FAILED",
+			want:    []string{`rebuild_environment(environment_id="env-1")`, "subchart's repository"},
+			notWant: []string{"Compose"}},
+		{action: "fix_helm_config", reason: "HELM_CHART_UNSUPPORTED_OBJECT", detail: &detail,
+			want: []string{"Helm chart or .shipyard/helm.yml", "as the Detail line describes"}, notWant: []string{"Compose"}},
+		// INVALID_HELM_CONFIG also covers an application setting, such as which repository holds .shipyard/helm.yml
+		{action: "fix_helm_config", reason: "INVALID_HELM_CONFIG", detail: &detail,
+			want: []string{".shipyard/helm.yml", "application setting", "change it in Shipyard"}},
+		{action: "enable_helm_environments", reason: "HELM_ENVIRONMENTS_DISABLED",
+			want: []string{"aren't enabled", "Stop"}, notWant: []string{"push"}},
+		{action: "upgrade_cluster", reason: "INVALID_HELM_CONFIG", detail: &detail,
+			want:    []string{"too old", "hasn't reported its version", "upgrade", "Stop", "Shipyard support"},
+			notWant: []string{"push"}},
+		{action: "check_images", reason: "IMAGE_TAG_NOT_FOUND",
+			want: []string{".shipyard/helm.yml", "CI built and pushed that tag", "registry credentials"}, notWant: []string{"Compose"}},
+		{action: "check_images", reason: "PULLING_IMAGE", want: []string{"Compose file", "registry credentials"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.action+"/"+tt.reason, func(t *testing.T) {
+			reason := tt.reason
+			got := nextStep("env-1", &failureSummary{NextStep: tt.action, Reason: &reason, Detail: tt.detail})
+			if !strings.HasPrefix(got, "Next step: ") {
+				t.Errorf("no next step: %q", got)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing %q: %q", want, got)
+				}
+			}
+			for _, notWant := range tt.notWant {
+				if strings.Contains(got, notWant) {
+					t.Errorf("unexpected %q: %q", notWant, got)
+				}
+			}
+		})
+	}
+}
+
+// An action this CLI doesn't know (a newer core's) gets no instruction rather than a wrong one.
+func TestNextStep_UnknownAction(t *testing.T) {
+	if got := nextStep("env-1", &failureSummary{NextStep: "some_new_action"}); got != "" {
+		t.Errorf("got %q", got)
+	}
+}
