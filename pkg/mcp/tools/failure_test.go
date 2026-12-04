@@ -932,7 +932,7 @@ func TestNextStep_Actions(t *testing.T) {
 			want:    []string{"too old", "hasn't reported its version", "upgrade", "Stop", "Shipyard support"},
 			notWant: []string{"push"}},
 		{action: "check_images", reason: "IMAGE_TAG_NOT_FOUND",
-			want: []string{"CI", "image tag for this commit"}, notWant: []string{"Compose"}},
+			want: []string{".shipyard/helm.yml", "CI built and pushed that tag", "registry credentials"}, notWant: []string{"Compose"}},
 		{action: "check_images", reason: "PULLING_IMAGE", want: []string{"Compose file", "registry credentials"}},
 	}
 	for _, tt := range tests {

@@ -378,8 +378,9 @@ func nextStep(environmentID string, failure *failureSummary) string {
 			"get_environment(environment_id=%q) lists the projects and branches.\n", environmentID)
 	case "check_images":
 		if deref(failure.Reason) == "IMAGE_TAG_NOT_FOUND" {
-			return "Next step: the image this commit deploys was not found. Check that the project's CI built and pushed " +
-				"the image tag for this commit, and that Shipyard's registry credentials can read it.\n"
+			return "Next step: the image this build deploys was not found. Check the image and tag configured under images in " +
+				".shipyard/helm.yml (and the tag they render to for this commit), that the project's CI built and pushed that tag, " +
+				"and that Shipyard's registry credentials can read it.\n"
 		}
 		return "Next step: the failing services' images could not be pulled, so they never started. Check each one's " +
 			"image name and tag in the Compose file, and the registry credentials if the image is private.\n"
@@ -391,8 +392,8 @@ func nextStep(environmentID string, failure *failureSummary) string {
 			"tell the user to change it in Shipyard.\n"
 	case "fix_infra":
 		memory := ""
-		if failure.Detail != nil && deref(failure.Reason) == "TERRAFORM_APPLY_FAILED" {
-			memory = " If the Detail line shows Terraform ran out of memory, that's Shipyard's runner, not the Terraform: " +
+		if deref(failure.Reason) == "TERRAFORM_APPLY_FAILED" {
+			memory = " If the reason or Detail line shows Terraform ran out of memory, that's Shipyard's runner, not the Terraform: " +
 				"stop and report it to the user."
 		}
 		return "Next step: fix the project's Terraform (the root module in the infra config's terraform.dir) or its infra " +
