@@ -386,27 +386,34 @@ func nextStep(environmentID string, failure *failureSummary) string {
 	case "fix_config":
 		return "Next step: fix the Compose file or Shipyard labels in the project's repository" + described + ", then push the fix.\n"
 	case "fix_helm_config":
-		return "Next step: fix the Helm chart or .shipyard/helm.yml in the project's repository" + described + ", then push the fix.\n"
+		return "Next step: fix the Helm chart or .shipyard/helm.yml in the project's repository" + described + ", then push the fix. " +
+			"If the Detail line asks for an application setting instead (such as which repository holds .shipyard/helm.yml), " +
+			"tell the user to change it in Shipyard.\n"
 	case "fix_infra":
+		memory := ""
+		if failure.Detail != nil && deref(failure.Reason) == "TERRAFORM_APPLY_FAILED" {
+			memory = " If the Detail line shows Terraform ran out of memory, that's Shipyard's runner, not the Terraform: " +
+				"stop and report it to the user."
+		}
 		return "Next step: fix the project's Terraform (the root module in the infra config's terraform.dir) or its infra " +
 			"config (backingServices and terraform in .shipyard/helm.yml, or x-shipyard-infra in the Compose file)" +
-			described + ", then push the fix.\n"
+			described + ", then push the fix." + memory + "\n"
 	case "fix_infra_timeout":
 		return "Next step: the project's Terraform ran longer than terraform.timeout in its infra config (default 10m, at most 20m). " +
 			"Make the Terraform finish sooner (the Detail line, if any, ends with its log) or raise terraform.timeout, then push the change.\n"
-	case "retry_download":
-		return fmt.Sprintf("Next step: a download failed, which can be brief. Call get_environment(environment_id=%q) first; a new "+
-			"build may already be running, and if `processing` is true, wait for it. Otherwise rebuild once with "+
-			"rebuild_environment(environment_id=%q). If that build fails the same way, fix the source the reason names in the "+
-			"project's repository (a Terraform provider, module source or backend; a Helm subchart's repository URL or "+
-			"credentials), then push the fix.\n", environmentID, environmentID)
+	case "rebuild_then_fix":
+		return fmt.Sprintf("Next step: this can be a download that was briefly unavailable, or a problem in the project's sources "+
+			"or credentials. Call get_environment(environment_id=%q) first; a new build may already be running, and if `processing` "+
+			"is true, wait for it. Otherwise rebuild once with rebuild_environment(environment_id=%q). If that build fails the same "+
+			"way, fix what the reason and Detail line name in the project's repository (Terraform providers, module sources or "+
+			"backend; a Helm subchart's repository URL or credentials), then push the fix.\n", environmentID, environmentID)
 	case "enable_helm_environments":
 		return "Next step: Helm chart environments aren't enabled for this organization, and no change to the repository fixes that. " +
 			"Stop and tell the user to ask Shipyard support to enable them.\n"
 	case "upgrade_cluster":
-		return "Next step: the organization's Shipyard cluster runs a version too old for this config, and you can't upgrade it. " +
-			"Stop and tell the user the cluster needs a Shipyard (nautilus) upgrade; Shipyard support can do it. " +
-			"Don't change the config to work around it.\n"
+		return "Next step: the organization's Shipyard cluster can't run this config yet: it runs a version too old for it, or " +
+			"hasn't reported its version (the Detail line says which). You can't fix that from the repository. Stop and tell " +
+			"the user the cluster needs a Shipyard (nautilus) upgrade or a check by Shipyard support; don't change the config to work around it.\n"
 	case "check_registry_credentials":
 		return "Next step: the image build could not log in to a private registry. Check the registry credentials " +
 			"configured in Shipyard (the org's private registries, or the project's registry); the app's code likely needs no change.\n"
