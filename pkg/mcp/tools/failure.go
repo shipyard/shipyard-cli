@@ -393,8 +393,9 @@ func nextStep(environmentID string, failure *failureSummary) string {
 	case "fix_infra":
 		memory := ""
 		if deref(failure.Reason) == "TERRAFORM_APPLY_FAILED" {
-			memory = " If the reason or Detail line shows Terraform ran out of memory, that's Shipyard's runner, not the Terraform: " +
-				"stop and report it to the user."
+			memory = " The reason text always names running out of memory as a possibility; only if the Detail line (Terraform's " +
+				"log) shows it ran out of memory or was killed is it Shipyard's runner, not the Terraform: then stop and report it " +
+				"to the user."
 		}
 		return "Next step: fix the project's Terraform (the root module in the infra config's terraform.dir) or its infra " +
 			"config (backingServices and terraform in .shipyard/helm.yml, or x-shipyard-infra in the Compose file)" +
