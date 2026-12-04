@@ -29,7 +29,7 @@ type failureSummary struct {
 	Detail *string `json:"detail"`
 	// LogsAvailable says whether the build deployed services, so they have run and crash logs
 	LogsAvailable *bool `json:"logs_available"`
-	// NextStep is the API's action for the failure: rebuild_once, check_repository, fix_config, ...
+	// NextStep is the API's action for the failure: rebuild_once, check_repository, fix_config, fix_infra, ...
 	NextStep string `json:"next_step"`
 }
 
@@ -366,6 +366,10 @@ func rebuildOnce(environmentID string) string {
 // nextStep turns the API's next_step action into an instruction; an action it doesn't know gets none.
 // read_logs needs none: the hints above are the step.
 func nextStep(environmentID string, failure *failureSummary) string {
+	described := ""
+	if failure.Detail != nil {
+		described = " as the Detail line describes"
+	}
 	switch failure.NextStep {
 	case "rebuild_once":
 		return rebuildOnce(environmentID)
@@ -373,14 +377,36 @@ func nextStep(environmentID string, failure *failureSummary) string {
 		return fmt.Sprintf("Next step: check that each project's branch still exists and its repository is reachable; "+
 			"get_environment(environment_id=%q) lists the projects and branches.\n", environmentID)
 	case "check_images":
+		if deref(failure.Reason) == "IMAGE_TAG_NOT_FOUND" {
+			return "Next step: the image this commit deploys was not found. Check that the project's CI built and pushed " +
+				"the image tag for this commit, and that Shipyard's registry credentials can read it.\n"
+		}
 		return "Next step: the failing services' images could not be pulled, so they never started. Check each one's " +
 			"image name and tag in the Compose file, and the registry credentials if the image is private.\n"
 	case "fix_config":
-		described := ""
-		if failure.Detail != nil {
-			described = " as the Detail line describes"
-		}
 		return "Next step: fix the Compose file or Shipyard labels in the project's repository" + described + ", then push the fix.\n"
+	case "fix_helm_config":
+		return "Next step: fix the Helm chart or .shipyard/helm.yml in the project's repository" + described + ", then push the fix.\n"
+	case "fix_infra":
+		return "Next step: fix the project's Terraform (the root module in the infra config's terraform.dir) or its infra " +
+			"config (backingServices and terraform in .shipyard/helm.yml, or x-shipyard-infra in the Compose file)" +
+			described + ", then push the fix.\n"
+	case "fix_infra_timeout":
+		return "Next step: the project's Terraform ran longer than terraform.timeout in its infra config (default 10m, at most 20m). " +
+			"Make the Terraform finish sooner (the Detail line, if any, ends with its log) or raise terraform.timeout, then push the change.\n"
+	case "retry_download":
+		return fmt.Sprintf("Next step: a download failed, which can be brief. Call get_environment(environment_id=%q) first; a new "+
+			"build may already be running, and if `processing` is true, wait for it. Otherwise rebuild once with "+
+			"rebuild_environment(environment_id=%q). If that build fails the same way, fix the source the reason names in the "+
+			"project's repository (a Terraform provider, module source or backend; a Helm subchart's repository URL or "+
+			"credentials), then push the fix.\n", environmentID, environmentID)
+	case "enable_helm_environments":
+		return "Next step: Helm chart environments aren't enabled for this organization, and no change to the repository fixes that. " +
+			"Stop and tell the user to ask Shipyard support to enable them.\n"
+	case "upgrade_cluster":
+		return "Next step: the organization's Shipyard cluster runs a version too old for this config, and you can't upgrade it. " +
+			"Stop and tell the user the cluster needs a Shipyard (nautilus) upgrade; Shipyard support can do it. " +
+			"Don't change the config to work around it.\n"
 	case "check_registry_credentials":
 		return "Next step: the image build could not log in to a private registry. Check the registry credentials " +
 			"configured in Shipyard (the org's private registries, or the project's registry); the app's code likely needs no change.\n"
