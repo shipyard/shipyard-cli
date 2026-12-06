@@ -58,8 +58,8 @@ var applicationToolDefinitions = map[string]ToolDefinition{
 			"any existing app for the repo, app_name (a free name to create with) and visitors_required (an org token: " +
 			"ask the user for GitHub logins to pass as visitors). Call it before create_application, show the user the " +
 			"plan (app name, services, routes, env names) and wait for their yes before creating, even when they already " +
-			"asked you to create the app. source_type says which kind of app it planned: without one, a branch with no " +
-			"compose file but a .shipyard/helm.yml is planned as a Helm chart app. " + helmNote +
+			"asked you to create the app. source_type says which kind of app it planned: without one, in an org with Helm " +
+			"chart environments on, a branch with no compose file but a .shipyard/helm.yml is planned as a Helm chart app. " + helmNote +
 			"Show the user the chart, the repos and any infra too. A .shipyard/helm.yml with problems is an error naming " +
 			"them. " + untrustedPlanNote + nextStepNote,
 		InputSchema: schemas.PlanApplicationSchema(),
