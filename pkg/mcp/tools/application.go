@@ -47,7 +47,7 @@ const helmNote = "Helm chart apps: source_type HELM, for a repo whose .shipyard/
 	"services to expose. The org needs Helm chart environments turned on (otherwise source_type HELM fails with " +
 	"\"Helm chart environments aren't enabled for this organization\": contact Shipyard support). A Helm plan has helm (chart, values files, images, expose), repos (the code repo plus the " +
 	"chart or values repos the file reads, each with a branch) and infra (backingServices and terraform: the AWS " +
-	"emulator, a preview database and the repo's Terraform, or null). The repos come from the branch's " +
+	"emulator, preview databases (at most one postgres and one mysql) and the repo's Terraform, or null). The repos come from the branch's " +
 	".shipyard/helm.yml: have the user confirm each one, since the app builds from them. "
 
 var applicationToolDefinitions = map[string]ToolDefinition{

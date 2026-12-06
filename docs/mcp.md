@@ -550,15 +550,18 @@ a Helm app on a branch that already has a compose app returns that app with
 
 #### Infra step: backing services and Terraform
 
-`.shipyard/helm.yml` can also declare `backingServices` (an AWS emulator, a
-preview database or both) and `terraform` (your repo's Terraform root module).
+`.shipyard/helm.yml` can also declare `backingServices` (an AWS emulator,
+preview databases, or both) and `terraform` (your repo's Terraform root module).
+`backingServices.databases` lists at most one postgres and one mysql database.
+Every postgresql provider block in your Terraform (any alias, any module) uses
+the postgres one, and every mysql block the mysql one.
 Each build starts them and runs `terraform apply` against them before the chart
 is installed. Terraform outputs go to chart values (`outputs[].valuePath`). A
 compose app declares the same two sections under `x-shipyard-infra` in its
 compose file, and its outputs go to a service's env vars.
 
 The plan reports what's declared as `infra`: `aws_emulator` (region and seeds),
-`database` (engine and version) and `terraform` (dir, version and output names).
+`databases` (each one's engine and version) and `terraform` (dir, version and output names).
 The infra step needs a newer Shipyard cluster (nautilus 1.3.72 or later). On a
 cluster that reports an older one, `plan_application` returns `next_step`
 `cluster_upgrade_required` and `create_application` is refused. A cluster that
@@ -569,10 +572,10 @@ What persists:
 
 - The AWS emulator keeps nothing. It starts empty on every push and every
   revive, and Terraform recreates the resources each time.
-- The preview database (and the Terraform state) lives on a volume, so you can
+- The preview databases (and the Terraform state) live on a volume, so you can
   snapshot it with `create_snapshot` and load it back with `load_snapshot` like
   any other volume.
-- A revived environment starts empty: new volumes, preview database included.
+- A revived environment starts empty: new volumes, preview databases included.
   To get data back, load a snapshot with `load_snapshot`.
 
 A failed infra step shows up in `get_failure_details` with `next_step`
