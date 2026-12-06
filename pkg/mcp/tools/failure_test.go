@@ -919,8 +919,8 @@ func TestNextStep_Actions(t *testing.T) {
 			want:    []string{`rebuild_environment(environment_id="env-1")`, "fails the same way", "backend", "push the fix"},
 			notWant: []string{"Compose", "a download failed"}},
 		{action: "rebuild_then_fix", reason: "HELM_CHART_DEPENDENCY_FETCH_FAILED",
-			want:    []string{`rebuild_environment(environment_id="env-1")`, "subchart's repository"},
-			notWant: []string{"Compose"}},
+			want:    []string{`rebuild_environment(environment_id="env-1")`, "subchart's repository", "credentials", "Shipyard settings", "change them in Shipyard"},
+			notWant: []string{"Compose", "repository URL or credentials)"}},
 		{action: "fix_helm_config", reason: "HELM_CHART_UNSUPPORTED_OBJECT", detail: &detail,
 			want: []string{"Helm chart or .shipyard/helm.yml", "as the Detail line describes"}, notWant: []string{"Compose"}},
 		// INVALID_HELM_CONFIG also covers an application setting, such as which repository holds .shipyard/helm.yml
