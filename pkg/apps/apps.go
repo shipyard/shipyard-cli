@@ -31,6 +31,13 @@ const (
 	RouteLabel = "shipyard.route"
 )
 
+// Source types plan and create take. Compose is core's default; a Helm chart
+// application is configured by .shipyard/helm.yml in its code repo.
+const (
+	SourceCompose = "COMPOSE"
+	SourceHelm    = "HELM"
+)
+
 // Env var kinds: runtime vars are sent as secrets, build args as build_args.
 const (
 	KindRuntime  = "runtime"
@@ -116,7 +123,9 @@ func (s *PlanService) UnmarshalJSON(b []byte) error {
 
 // PlanResponse is the body of POST /application/plan.
 type PlanResponse struct {
-	Status          string           `json:"status"`
+	Status string `json:"status"`
+	// SourceType is COMPOSE or HELM. Older cores plan Compose only and don't send it.
+	SourceType      string           `json:"source_type,omitempty"`
 	Org             string           `json:"org"`
 	Repo            string           `json:"repo"`
 	Branch          string           `json:"branch"`
@@ -165,6 +174,9 @@ type Project struct {
 	// SelectedProfiles are the compose profiles to turn on. Core rejects an
 	// enabled service whose profiles are all unselected.
 	SelectedProfiles []string
+	// HelmCodeRepo marks a Helm application's code repo, whose
+	// .shipyard/helm.yml configures it.
+	HelmCodeRepo bool
 }
 
 // appNameChars is core's rule for an app name: letters, digits, dashes,
@@ -210,7 +222,13 @@ func DefaultAppName(repo, branch string) string {
 type CreateRequest struct {
 	AppName string
 	Project Project
-	Env     []EnvItem
+	// SourceType is SourceHelm for a Helm chart application, else empty
+	// (Compose).
+	SourceType string
+	// OtherProjects are a Helm application's other repos: the chart or values
+	// files repos its .shipyard/helm.yml reads.
+	OtherProjects []Project
+	Env           []EnvItem
 	// HeadSHA is the commit the plan saw, so core can refuse a stale plan.
 	HeadSHA string
 	// Visitors are GitHub logins who may open the environment. An org API
@@ -288,6 +306,9 @@ func projectPayload(p Project, requireOwner bool) (map[string]any, error) {
 	if p.SelectedProfiles != nil {
 		out["selectedProfiles"] = p.SelectedProfiles
 	}
+	if p.HelmCodeRepo {
+		out["helm_code_repo"] = true
+	}
 	if len(p.Routes) > 0 {
 		labels := make(map[string]any, len(p.Routes))
 		for svc, route := range p.Routes {
@@ -343,7 +364,21 @@ func CreatePayload(r CreateRequest) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	payload := map[string]any{"projects": []map[string]any{project}}
+	projects := []map[string]any{project}
+	for i, p := range r.OtherProjects {
+		if p.Branch == "" {
+			return nil, fmt.Errorf("projects[%d]: branch is required", i+1)
+		}
+		other, err := projectPayload(p, true)
+		if err != nil {
+			return nil, fmt.Errorf("projects[%d]: %w", i+1, err)
+		}
+		projects = append(projects, other)
+	}
+	payload := map[string]any{"projects": projects}
+	if r.SourceType != "" {
+		payload["source_type"] = r.SourceType
+	}
 	if r.AppName != "" {
 		payload["application_name"] = r.AppName
 	}
@@ -406,11 +441,21 @@ func orgParams(c client.Client) map[string]string {
 // Plan asks core what creating an app for repo ("owner/name") and branch
 // would do. It changes nothing.
 func Plan(c client.Client, repo, branch string) ([]byte, error) {
+	return PlanSource(c, repo, branch, "")
+}
+
+// PlanSource is Plan for a source type: SourceCompose or SourceHelm, or empty
+// for core's choice (the Compose file, else .shipyard/helm.yml).
+func PlanSource(c client.Client, repo, branch, sourceType string) ([]byte, error) {
+	body := map[string]string{"repo": repo, "branch": branch}
+	if sourceType != "" {
+		body["source_type"] = sourceType
+	}
 	return c.Requester.Do(
 		http.MethodPost,
 		uri.CreateResourceURI("", planResource, "", "", orgParams(c)),
 		"application/json",
-		map[string]string{"repo": repo, "branch": branch},
+		body,
 	)
 }
 

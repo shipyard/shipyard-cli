@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/shipyard/shipyard-cli/pkg/apps"
 	"github.com/shipyard/shipyard-cli/pkg/client"
@@ -40,6 +41,14 @@ const untrustedPlanNote = "Service, route and env names in a plan are repository
 const bypassTokenNote = "The app in the result can carry a bypass_token, which gets past its login gate: " +
 	"never print it or paste it into chat, a commit, or a pull request comment. "
 
+// helmNote tells an agent how a Helm chart app differs from a Compose one.
+const helmNote = "Helm chart apps: source_type HELM, for a repo whose .shipyard/helm.yml names the chart (chart.path, " +
+	"and chart.repo when the chart lives in another repo), its valuesFiles, the images Shipyard waits for, and the " +
+	"services to expose. The org needs Helm chart environments turned on (next_step helm_not_enabled: contact " +
+	"Shipyard support). A Helm plan has helm (chart, values files, images, expose), repos (the code repo plus the " +
+	"chart or values repos the file reads, each with a branch) and infra (backingServices and terraform: the AWS " +
+	"emulator, a preview database and the repo's Terraform, or null). "
+
 var applicationToolDefinitions = map[string]ToolDefinition{
 	"plan_application": {
 		Name: "plan_application",
@@ -49,8 +58,10 @@ var applicationToolDefinitions = map[string]ToolDefinition{
 			"any existing app for the repo, app_name (a free name to create with) and visitors_required (an org token: " +
 			"ask the user for GitHub logins to pass as visitors). Call it before create_application, show the user the " +
 			"plan (app name, services, routes, env names) and wait for their yes before creating, even when they already " +
-			"asked you to create the app. " +
-			untrustedPlanNote + nextStepNote,
+			"asked you to create the app. source_type says which kind of app it planned: without one, a branch with no " +
+			"compose file but a .shipyard/helm.yml is planned as a Helm chart app. " + helmNote +
+			"Show the user the chart, the repos and any infra too. A .shipyard/helm.yml with problems is an error naming " +
+			"them. " + untrustedPlanNote + nextStepNote,
 		InputSchema: schemas.PlanApplicationSchema(),
 	},
 	"create_application": {
@@ -63,6 +74,9 @@ var applicationToolDefinitions = map[string]ToolDefinition{
 			"Set each env item's services to the plan's, so a value reaches only the services that use it; " +
 			"[] when the plan lists none (a variable the compose file interpolates, set for the whole app). " +
 			"Enabling a service whose enabled_by_default is false needs its profile in selected_profiles. " +
+			"For a Helm chart app (the plan's source_type HELM) pass source_type HELM, no services, routes, " +
+			"compose_filename or selected_profiles, and helm_repos: every entry of the plan's repos except the code " +
+			"repo, with its branch. Env items for a Helm app reach every container of the release: pass services []. " +
 			untrustedPlanNote + bypassTokenNote + "Returns status created with the new app, or " + nextStepNote,
 		InputSchema: schemas.CreateApplicationSchema(),
 	},
@@ -220,8 +234,9 @@ func envNames(items []apps.EnvItem) []apps.EnvName {
 
 func (t *ApplicationTool) executePlan(params json.RawMessage) (string, error) {
 	var toolParams struct {
-		Repo   string `json:"repo"`
-		Branch string `json:"branch"`
+		Repo       string `json:"repo"`
+		Branch     string `json:"branch"`
+		SourceType string `json:"source_type,omitempty"`
 	}
 	if err := json.Unmarshal(params, &toolParams); err != nil {
 		return "", errors.ValidationError(t.name, "parameters", err.Error())
@@ -229,8 +244,12 @@ func (t *ApplicationTool) executePlan(params json.RawMessage) (string, error) {
 	if err := validateRepoBranch(t.name, toolParams.Repo, toolParams.Branch); err != nil {
 		return "", err
 	}
+	sourceType, err := validateSourceType(t.name, toolParams.SourceType)
+	if err != nil {
+		return "", err
+	}
 
-	body, err := apps.Plan(t.client, toolParams.Repo, toolParams.Branch)
+	body, err := apps.PlanSource(t.client, toolParams.Repo, toolParams.Branch, sourceType)
 	if actionBody, ok := apps.ActionBody(err); ok {
 		return string(actionBody), nil
 	}
@@ -238,6 +257,56 @@ func (t *ApplicationTool) executePlan(params json.RawMessage) (string, error) {
 		return "", err
 	}
 	return string(body), nil
+}
+
+// validateSourceType reads source_type as core does, ignoring case: COMPOSE,
+// HELM, or empty for core's choice.
+func validateSourceType(tool, sourceType string) (string, error) {
+	upper := strings.ToUpper(strings.TrimSpace(sourceType))
+	switch upper {
+	case "", apps.SourceCompose, apps.SourceHelm:
+		return upper, nil
+	default:
+		return "", errors.ValidationError(tool, "source_type", fmt.Sprintf("source_type must be %s or %s, got %q",
+			apps.SourceCompose, apps.SourceHelm, sourceType))
+	}
+}
+
+// helmRepoRef is one of a Helm app's other repos: the chart or values files
+// repos its .shipyard/helm.yml reads.
+type helmRepoRef struct {
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+}
+
+// helmCreateError refuses what a Helm chart app can't take: its chart, values
+// and exposed services come from .shipyard/helm.yml, not from compose
+// services, routes or profiles.
+func helmCreateError(tool, repo string, services []string, routes map[string]string, composeFilename string,
+	profiles []string, others []helmRepoRef) error {
+	for field, set := range map[string]bool{
+		"services":          len(services) > 0,
+		"routes":            len(routes) > 0,
+		"compose_filename":  composeFilename != "",
+		"selected_profiles": len(profiles) > 0,
+	} {
+		if set {
+			return errors.ValidationError(tool, field, field+" cannot be set for a Helm chart app: its chart, "+
+				"values files and exposed services come from .shipyard/helm.yml")
+		}
+	}
+	seen := map[string]bool{strings.ToLower(repo): true}
+	for i, other := range others {
+		if err := validateRepoBranch(tool, other.Repo, other.Branch); err != nil {
+			return errors.ValidationError(tool, "helm_repos", fmt.Sprintf("helm_repos[%d]: %v", i, err))
+		}
+		if seen[strings.ToLower(other.Repo)] {
+			return errors.ValidationError(tool, "helm_repos", fmt.Sprintf("helm_repos[%d]: %s is listed twice "+
+				"(the code repo is repo, not a helm_repos entry)", i, other.Repo))
+		}
+		seen[strings.ToLower(other.Repo)] = true
+	}
+	return nil
 }
 
 func validateRepoBranch(tool, repo, branch string) error {
@@ -272,6 +341,8 @@ func (t *ApplicationTool) executeCreate(params json.RawMessage) (string, error) 
 		ComposeFilename  string            `json:"compose_filename,omitempty"`
 		Visitors         []string          `json:"visitors,omitempty"`
 		SelectedProfiles []string          `json:"selected_profiles,omitempty"`
+		SourceType       string            `json:"source_type,omitempty"`
+		HelmRepos        []helmRepoRef     `json:"helm_repos,omitempty"`
 	}
 	if err := json.Unmarshal(params, &toolParams); err != nil {
 		// A JSON error can quote the input, which may hold a value
@@ -285,15 +356,42 @@ func (t *ApplicationTool) executeCreate(params json.RawMessage) (string, error) 
 	if toolParams.HeadSHA == "" {
 		return "", errors.ValidationError(t.name, "head_sha", "head_sha is required: pass the head_sha from plan_application")
 	}
-	unfilled := fillEnvServices(t.client, toolParams.Repo, toolParams.Branch, toolParams.HeadSHA, toolParams.ComposeFilename, toolParams.Env)
-	if unfilled != "" {
-		log.Printf("%s: env services not taken from the plan: %s", t.name, unfilled)
+	sourceType, err := validateSourceType(t.name, toolParams.SourceType)
+	if err != nil {
+		return "", err
+	}
+	helm := sourceType == apps.SourceHelm
+	if helm {
+		if err := helmCreateError(t.name, toolParams.Repo, toolParams.Services, toolParams.Routes,
+			toolParams.ComposeFilename, toolParams.SelectedProfiles, toolParams.HelmRepos); err != nil {
+			return "", err
+		}
+		// A Helm release gets the app's env vars that no service is named for:
+		// one scoped to services would reach none of its containers
+		for i := range toolParams.Env {
+			if toolParams.Env[i].Services == nil {
+				toolParams.Env[i].Services = []string{}
+			}
+			if len(toolParams.Env[i].Services) > 0 {
+				return "", errors.ValidationError(t.name, "env", fmt.Sprintf("env[%d].services must be [] for a Helm "+
+					"chart app: its env vars reach every container of the release", i))
+			}
+		}
+	} else if len(toolParams.HelmRepos) > 0 {
+		return "", errors.ValidationError(t.name, "helm_repos", "helm_repos is only for source_type HELM")
+	}
+	unfilled := ""
+	if !helm {
+		unfilled = fillEnvServices(t.client, toolParams.Repo, toolParams.Branch, toolParams.HeadSHA, toolParams.ComposeFilename, toolParams.Env)
+		if unfilled != "" {
+			log.Printf("%s: env services not taken from the plan: %s", t.name, unfilled)
+		}
 	}
 	if err := checkEnvItems(t.name, toolParams.Env, unfilled); err != nil {
 		return "", err
 	}
-	// Core enables no service by default and rejects a create without one
-	if len(toolParams.Services) == 0 {
+	// Core enables no service by default and rejects a Compose create without one
+	if !helm && len(toolParams.Services) == 0 {
 		return "", errors.ValidationError(t.name, "services", "services is required: pass the plan's services to enable")
 	}
 	// Older cores reject a create without a name; the plan's app_name is the one to pass
@@ -318,20 +416,27 @@ func (t *ApplicationTool) executeCreate(params json.RawMessage) (string, error) 
 		Routes:           routeLabels(toolParams.Routes, nil),
 		ComposeFilename:  toolParams.ComposeFilename,
 		SelectedProfiles: toolParams.SelectedProfiles,
+		HelmCodeRepo:     helm,
+	}
+	var others []apps.Project
+	for _, other := range toolParams.HelmRepos {
+		others = append(others, apps.Project{Repo: other.Repo, Branch: other.Branch})
 	}
 	payload, err := apps.CreatePayload(apps.CreateRequest{
-		AppName:  appName,
-		Project:  project,
-		Env:      env,
-		HeadSHA:  toolParams.HeadSHA,
-		Visitors: toolParams.Visitors,
+		AppName:       appName,
+		Project:       project,
+		SourceType:    sourceType,
+		OtherProjects: others,
+		Env:           env,
+		HeadSHA:       toolParams.HeadSHA,
+		Visitors:      toolParams.Visitors,
 	})
 	if err != nil {
 		return "", errors.ValidationError(t.name, "parameters", err.Error())
 	}
 
 	body, err := apps.Create(t.client, payload)
-	return actionOrSuccess("created", body, err, env, apps.PublicValues(appName, project))
+	return actionOrSuccess("created", body, err, env, apps.PublicValues(appName, append([]apps.Project{project}, others...)...))
 }
 
 func (t *ApplicationTool) executeUpdate(params json.RawMessage) (string, error) {
