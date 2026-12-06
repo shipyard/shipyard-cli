@@ -263,8 +263,9 @@ func (t *ApplicationTool) executePlan(params json.RawMessage) (string, error) {
 	}
 	if sourceType == apps.SourceHelm {
 		// A Shipyard without Helm chart apps ignores source_type and plans a Compose app: don't pass that off as Helm
+		// A next_step answer (helm file missing, repo to install) carries no source_type and stands as it is
 		var plan apps.PlanResponse
-		if json.Unmarshal(body, &plan) == nil && plan.SourceType != apps.SourceHelm {
+		if !apps.IsActionBody(body) && json.Unmarshal(body, &plan) == nil && plan.SourceType != apps.SourceHelm {
 			return "", errors.NewMCPError(t.name, "this Shipyard doesn't support Helm chart apps through the API yet "+
 				"(the plan came back as a Compose plan)", nil)
 		}

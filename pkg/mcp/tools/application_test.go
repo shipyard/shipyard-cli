@@ -674,6 +674,16 @@ func TestApplicationTools(t *testing.T) {
 			wantErr:  "doesn't support Helm chart apps",
 		},
 		{
+			name:       "plan a helm chart app that needs an action first",
+			tool:       "plan_application",
+			args:       `{"repo":"example-org/app","branch":"main","source_type":"HELM"}`,
+			status:     http.StatusOK,
+			response:   `{"status":"needs_action","next_step":{"kind":"add_helm_file","message":"Add .shipyard/helm.yml"}}`,
+			wantMethod: http.MethodPost,
+			wantPath:   "/application/plan",
+			wantResult: []string{`"kind":"add_helm_file"`},
+		},
+		{
 			name:       "create a compose app with an explicit source type",
 			tool:       "create_application",
 			args:       `{"repo":"example-org/app","branch":"main","head_sha":"abc123","source_type":"compose","services":["web"]}`,
