@@ -79,7 +79,8 @@ func CreateApplicationSchema() map[string]interface{} {
 				"enabled_by_default, plus any the user turns on. None for a Helm chart app"),
 			"source_type": sourceTypeSchema("Pass the plan's source_type; omitted means COMPOSE"),
 			"helm_repos": map[string]interface{}{
-				"type": "array",
+				"type":     "array",
+				"maxItems": 10,
 				"description": "HELM only: the plan's repos other than the code repo (repo above): the chart repo " +
 					"(chart.repo) and values files repos (valuesFiles[].repo) .shipyard/helm.yml reads, each with the " +
 					"branch the plan suggests. A build checks one out at the code repo's branch when it has a branch of " +

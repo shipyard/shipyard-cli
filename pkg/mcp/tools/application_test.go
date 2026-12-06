@@ -615,7 +615,84 @@ func TestApplicationTools(t *testing.T) {
 			tool: "create_application",
 			args: `{"repo":"example-org/app","branch":"main","head_sha":"abc123","source_type":"HELM",` +
 				`"helm_repos":[{"repo":"Example-Org/App","branch":"main"}]}`,
-			wantErr: "listed twice",
+			wantErr: `a repo named "app" is already in the app`,
+		},
+		{
+			name:    "create a helm chart app refuses routes",
+			tool:    "create_application",
+			args:    `{"repo":"example-org/app","branch":"main","head_sha":"abc123","source_type":"HELM",` + `"routes":{"web":"/"}}`,
+			wantErr: "routes cannot be set for a Helm chart app",
+		},
+		{
+			name:    "create a helm chart app refuses compose_filename",
+			tool:    "create_application",
+			args:    `{"repo":"example-org/app","branch":"main","head_sha":"abc123","source_type":"HELM",` + `"compose_filename":"docker-compose.yml"}`,
+			wantErr: "compose_filename cannot be set for a Helm chart app",
+		},
+		{
+			name:    "create a helm chart app refuses selected_profiles",
+			tool:    "create_application",
+			args:    `{"repo":"example-org/app","branch":"main","head_sha":"abc123","source_type":"HELM",` + `"selected_profiles":["debug"]}`,
+			wantErr: "selected_profiles cannot be set for a Helm chart app",
+		},
+		{
+			name:    "create a helm chart app names the first refused field the same way each time",
+			tool:    "create_application",
+			args:    `{"repo":"example-org/app","branch":"main","head_sha":"abc123","source_type":"HELM",` + `"services":["web"],"routes":{"web":"/"},"compose_filename":"c.yml","selected_profiles":["x"]}`,
+			wantErr: "services cannot be set for a Helm chart app",
+		},
+		{
+			name:    "create a helm chart app needs a branch for each helm repo",
+			tool:    "create_application",
+			args:    `{"repo":"example-org/app","branch":"main","head_sha":"abc123","source_type":"HELM",` + `"helm_repos":[{"repo":"example-org/app-chart","branch":""}]}`,
+			wantErr: "helm_repos[0]: invalid branch: branch is required",
+		},
+		{
+			name:    "create a helm chart app refuses two repos with one name",
+			tool:    "create_application",
+			args:    `{"repo":"example-org/app","branch":"main","head_sha":"abc123","source_type":"HELM",` + `"helm_repos":[{"repo":"other-org/app","branch":"main"}]}`,
+			wantErr: `a repo named "app" is already in the app`,
+		},
+		{
+			name:    "create a helm chart app refuses more than 10 helm repos",
+			tool:    "create_application",
+			args:    `{"repo":"example-org/app","branch":"main","head_sha":"abc123","source_type":"HELM",` + `"helm_repos":[` + strings.TrimSuffix(strings.Repeat(`{"repo":"example-org/values","branch":"main"},`, 11), ",") + `]}`,
+			wantErr: "at most 10 helm_repos, got 11",
+		},
+		{
+			name:    "create a helm chart app refuses build args",
+			tool:    "create_application",
+			args:    `{"repo":"example-org/app","branch":"main","head_sha":"abc123","source_type":"HELM",` + `"env":[{"name":"NPM_TOKEN","value":"` + secretValue + `","services":[],"kind":"build_arg"}]}`,
+			wantErr: "env[0] is a build_arg",
+		},
+		{
+			name:     "plan a helm chart app on a Shipyard without Helm support",
+			tool:     "plan_application",
+			args:     `{"repo":"example-org/app","branch":"main","source_type":"HELM"}`,
+			status:   http.StatusOK,
+			response: `{"status":"plan","head_sha":"abc123","services":[]}`,
+			wantErr:  "doesn't support Helm chart apps",
+		},
+		{
+			name:       "create a compose app with an explicit source type",
+			tool:       "create_application",
+			args:       `{"repo":"example-org/app","branch":"main","head_sha":"abc123","source_type":"compose","services":["web"]}`,
+			status:     http.StatusCreated,
+			response:   `{"data":{"type":"application","id":"app-uuid-1","attributes":{"name":"app"}}}`,
+			wantMethod: http.MethodPost,
+			wantPath:   "/application",
+			checkBody: func(t *testing.T, body map[string]any) {
+				project := body["projects"].([]any)[0].(map[string]any)
+				if body["source_type"] != "COMPOSE" || project["helm_code_repo"] != nil {
+					t.Errorf("create body = %v, want source_type COMPOSE and no helm_code_repo", body)
+				}
+			},
+		},
+		{
+			name:    "create a compose app with an explicit source type still needs services",
+			tool:    "create_application",
+			args:    `{"repo":"example-org/app","branch":"main","head_sha":"abc123","source_type":"COMPOSE"}`,
+			wantErr: "services is required",
 		},
 		{
 			name:    "helm_repos needs source_type HELM",

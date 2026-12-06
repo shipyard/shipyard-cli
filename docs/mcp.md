@@ -533,7 +533,10 @@ Creating one:
    and `helm_repos`: every entry of the plan's `repos` except the code repo,
    with its branch. Don't send `services`, `routes`, `compose_filename` or
    `selected_profiles`. Env vars reach every container of the release, so each
-   env item takes `services: []`. Shipyard checks the file again at `head_sha`
+   env item takes `services: []`, and only runtime vars: Shipyard builds none of
+   a Helm app's images, so it takes no build args. The repos come from the
+   branch's `.shipyard/helm.yml`, so have the user confirm each one before you
+   create the app. Shipyard checks the file again at `head_sha`
    before anything is written, and refuses one that names a repo missing from
    `helm_repos`.
 
