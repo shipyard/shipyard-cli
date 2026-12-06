@@ -4,7 +4,9 @@ Shipyard runs preview environments, usually one per branch or PR.
 
 Call `plan_application` first and show the user the plan: branch, name, services, routes and the
 env vars it asks for. Call `create_application` only after the user confirms it. Never put an env
-var's value in chat; ask the user for it.
+var's value in chat; ask the user for it. A plan with `source_type` HELM is a Helm chart app: show
+its chart, repos and infra too, and create it with `source_type` HELM and the plan's other repos
+as `helm_repos`.
 
 ## Checking a change
 

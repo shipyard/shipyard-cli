@@ -45,13 +45,23 @@ func envSchema() map[string]interface{} {
 	}
 }
 
+func sourceTypeSchema(description string) map[string]interface{} {
+	return map[string]interface{}{
+		"type": "string",
+		"enum": []string{"COMPOSE", "HELM"},
+		"description": "COMPOSE (a Docker Compose app) or HELM (a Helm chart app configured by .shipyard/helm.yml in " +
+			"this repo). " + description,
+	}
+}
+
 // PlanApplicationSchema is the input for plan_application.
 func PlanApplicationSchema() map[string]interface{} {
 	return map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
-			"repo":   map[string]interface{}{"type": "string", "description": "GitHub repo as owner/name"},
-			"branch": map[string]interface{}{"type": "string", "description": "Branch to build, already pushed"},
+			"repo":        map[string]interface{}{"type": "string", "description": "GitHub repo as owner/name"},
+			"branch":      map[string]interface{}{"type": "string", "description": "Branch to build, already pushed"},
+			"source_type": sourceTypeSchema("Omit to plan the compose file, or the repo's .shipyard/helm.yml when the branch has no compose file"),
 		},
 		"required": []string{"repo", "branch"},
 	}
@@ -65,8 +75,25 @@ func CreateApplicationSchema() map[string]interface{} {
 			"repo":     map[string]interface{}{"type": "string", "description": "GitHub repo as owner/name"},
 			"branch":   map[string]interface{}{"type": "string", "description": "Branch to build, already pushed"},
 			"app_name": map[string]interface{}{"type": "string", "description": "Application name, unique in the org: pass the plan's app_name unless the user chose another (defaults to <repo>-<branch>)"},
-			"services": stringArray("Compose services to enable, at least one: the plan's services with enabled_by_default, " +
-				"plus any the user turns on"),
+			"services": stringArray("Compose services to enable, at least one for a Compose app: the plan's services with " +
+				"enabled_by_default, plus any the user turns on. None for a Helm chart app"),
+			"source_type": sourceTypeSchema("Pass the plan's source_type; omitted means COMPOSE"),
+			"helm_repos": map[string]interface{}{
+				"type":     "array",
+				"maxItems": 10,
+				"description": "HELM only: the plan's repos other than the code repo (repo above): the chart repo " +
+					"(chart.repo) and values files repos (valuesFiles[].repo) .shipyard/helm.yml reads, each with the " +
+					"branch the plan suggests. A build checks one out at the code repo's branch when it has a branch of " +
+					"that name, else at the branch given here",
+				"items": map[string]interface{}{
+					"type": "object",
+					"properties": map[string]interface{}{
+						"repo":   map[string]interface{}{"type": "string", "description": "GitHub repo as owner/name"},
+						"branch": map[string]interface{}{"type": "string", "description": "Branch, e.g. the repo's default branch"},
+					},
+					"required": []string{"repo", "branch"},
+				},
+			},
 			"visitors": stringArray("GitHub logins who may open the environment. Required with an org API token " +
 				"(next_step visitors_required); with a user token the caller is added"),
 			"selected_profiles": stringArray("Compose profiles to turn on: each enabled service whose enabled_by_default " +
@@ -82,7 +109,7 @@ func CreateApplicationSchema() map[string]interface{} {
 				"description": "Compose file path, when the plan's compose_file is not the default",
 			},
 		},
-		"required": []string{"repo", "branch", "head_sha", "services"},
+		"required": []string{"repo", "branch", "head_sha"},
 	}
 }
 

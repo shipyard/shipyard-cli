@@ -464,8 +464,8 @@ its server (`power-shipyard-plugins-shipyard`).
 
 | Tool | What it does |
 |---|---|
-| `plan_application` | Preview creating an app for a pushed GitHub branch: its compose file, services, suggested routes, the env vars the compose file needs set (`optional` when it has a default), any existing app, `app_name` (a name free in the org whose URL is free too) and `visitors_required` (true for an org API token). Changes nothing |
-| `create_application` | Create an app from a confirmed plan: services (at least one), routes and env vars. Requires the plan's `head_sha`, so Shipyard builds the commit you confirmed. Each env item needs the services the plan lists for it, so a value reaches only those services, or `[]` when the plan lists none (a variable the compose file interpolates, set for the whole app). An item that arrives without services, as from a client that drops empty arrays, gets the plan's services for the confirmed commit, or is refused when the plan can't give them; values are sent to Shipyard but never returned. Pass the plan's `app_name`; without one Shipyard picks a free name the same way. A service behind a compose profile needs that profile in `selected_profiles`. With an org API token, pass `visitors` (GitHub logins) |
+| `plan_application` | Preview creating an app for a pushed GitHub branch: its compose file, services, suggested routes, the env vars the compose file needs set (`optional` when it has a default), any existing app, `app_name` (a name free in the org whose URL is free too) and `visitors_required` (true for an org API token). `source_type` (`COMPOSE` or `HELM`) picks the kind of app; without it, in an org with Helm chart environments turned on, a branch with no compose file but a `.shipyard/helm.yml` is planned as a Helm chart app (see [Helm chart apps](#helm-chart-apps)). Both kinds report `infra`, the backing services and Terraform the app declares. Changes nothing |
+| `create_application` | Create an app from a confirmed plan: services (at least one), routes and env vars. Requires the plan's `head_sha`, so Shipyard builds the commit you confirmed. Each env item needs the services the plan lists for it, so a value reaches only those services, or `[]` when the plan lists none (a variable the compose file interpolates, set for the whole app). An item that arrives without services, as from a client that drops empty arrays, gets the plan's services for the confirmed commit, or is refused when the plan can't give them; values are sent to Shipyard but never returned. Pass the plan's `app_name`; without one Shipyard picks a free name the same way. A service behind a compose profile needs that profile in `selected_profiles`. With an org API token, pass `visitors` (GitHub logins). For a Helm chart app pass `source_type: HELM` and `helm_repos` instead of services and routes |
 | `update_application` | Reconfigure an app: a repo's branch, services, routes (`remove_routes` drops one set here, which puts back the compose file's) or `selected_profiles`, added or removed repos. Runtime env vars are set with `put_env_vars`, build args in the dashboard. Status `not_rebuilt` means this request queued no build and none is unfinished, usually because it matched what the app already has: a stopped app stays stopped, and this request doesn't build new commits. Status `build_in_progress` means this request queued no build, but one from an earlier request is unfinished, and it can still replace what's deployed |
 
 When Shipyard needs something done first, such as installing the GitHub app,
@@ -481,6 +481,103 @@ that it doesn't have yet; the agent can apply services and routes with
 the Shipyard dashboard. None of the request's env values are applied.
 If another request is still creating the same app, `create_application` returns
 `status: creating` and the agent tries again shortly.
+
+### Helm chart apps
+
+A Helm chart app deploys a chart instead of a compose file. It is configured by
+`.shipyard/helm.yml` in the app's code repo:
+
+```yaml
+version: 1
+chart:
+  repo: acme/platform-charts      # optional: the chart's repo; default this repo
+  path: charts/storefront
+  valuesFiles:                    # in the chart repo, or {path, repo} for another repo
+    - charts/storefront/values.yaml
+images:                           # images your CI pushes; Shipyard waits for each tag
+  - image: registry.example.com/storefront/web
+    tag: "{{ .CommitSHA }}"       # also {{ .ShortSHA }} and {{ .PRNumber }}
+    valuePath: web.image.tag
+expose:                           # the services that get a URL
+  - {name: web, service: "{{ .Release.Name }}-web", port: 8080, primary: true}
+```
+
+Before you start:
+
+- Helm chart environments must be turned on for the Shipyard org. Until they
+  are, `plan_application` with `source_type: HELM` fails with "Helm chart
+  environments aren't enabled for this organization", and a plan without
+  `source_type` doesn't look for `.shipyard/helm.yml`. Contact Shipyard support
+  to turn them on.
+- The Shipyard GitHub app needs access to every repo the file names: the code
+  repo, the chart repo and any values files repo (at most 10 besides the code
+  repo). They must be on the GitHub account the org's app is installed on;
+  for a repo elsewhere the plan returns `next_step`
+  `second_install_unsupported`.
+
+Creating one:
+
+1. `plan_application` with `repo`, `branch` and `source_type: HELM`. Shipyard
+   reads `.shipyard/helm.yml` at the branch head and checks it as a build would.
+   A file with problems is an error that names each one. The plan has `helm`
+   (chart, values files, images, exposed services), `routes` (one per exposed
+   service: the primary one on the environment's own URL, the others on their
+   own), `repos` and `infra`.
+2. `repos` lists the code repo (`role: code`) and each chart or values repo the
+   file reads, with a suggested branch. A build checks a chart or values repo out
+   at the code repo's branch when it has a branch of that name, and otherwise at
+   the branch the app gives it. The plan suggests that branch when it exists,
+   and the repo's default branch when it doesn't. A repo with no branch at all
+   returns `next_step` `push_branch`.
+3. `create_application` with `repo`, `branch`, `head_sha`, `source_type: HELM`,
+   and `helm_repos`: every entry of the plan's `repos` except the code repo,
+   with its branch. Don't send `services`, `routes`, `compose_filename` or
+   `selected_profiles`. Env vars reach every container of the release, so each
+   env item takes `services: []`, and only runtime vars: Shipyard builds none of
+   a Helm app's images, so it takes no build args. The repos come from the
+   branch's `.shipyard/helm.yml`, so have the user confirm each one before you
+   create the app. Shipyard checks the file again at `head_sha`
+   before anything is written, and refuses one that names a repo missing from
+   `helm_repos`.
+
+`get_environment` reports `source_type: HELM` and lists the exposed services
+with their URLs; `primary` marks the one on the environment's own URL.
+
+An app counts as the one for a repo and branch only through its code repo, so
+a Helm app's chart or values repo can be another app's code repo. A create of
+a Helm app on a branch that already has a compose app returns that app with
+`requested_vs_existing.source_type` set.
+
+#### Infra step: backing services and Terraform
+
+`.shipyard/helm.yml` can also declare `backingServices` (an AWS emulator, a
+preview database or both) and `terraform` (your repo's Terraform root module).
+Each build starts them and runs `terraform apply` against them before the chart
+is installed. Terraform outputs go to chart values (`outputs[].valuePath`). A
+compose app declares the same two sections under `x-shipyard-infra` in its
+compose file, and its outputs go to a service's env vars.
+
+The plan reports what's declared as `infra`: `aws_emulator` (region and seeds),
+`database` (engine and version) and `terraform` (dir, version and output names).
+The infra step needs a newer Shipyard cluster (nautilus 1.3.72 or later). On a
+cluster that reports an older one, `plan_application` returns `next_step`
+`cluster_upgrade_required` and `create_application` is refused. A cluster that
+hasn't reported its version yet isn't blocked here; the build checks it. Contact Shipyard support to upgrade the
+cluster, or remove the sections.
+
+What persists:
+
+- The AWS emulator keeps nothing. It starts empty on every push and every
+  revive, and Terraform recreates the resources each time.
+- The preview database (and the Terraform state) lives on a volume, so you can
+  snapshot it with `create_snapshot` and load it back with `load_snapshot` like
+  any other volume.
+- A revived environment starts empty: new volumes, preview database included.
+  To get data back, load a snapshot with `load_snapshot`.
+
+A failed infra step shows up in `get_failure_details` with `next_step`
+`fix_infra` and Terraform's own error. A bad chart or `.shipyard/helm.yml` shows
+up with `next_step` `fix_config`.
 
 ### Failed builds
 
