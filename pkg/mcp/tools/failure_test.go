@@ -962,3 +962,34 @@ func TestNextStep_UnknownAction(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// kind=terraform reads the Terraform runner's log
+func TestFailureTool_GetBuildLogs_TerraformKind(t *testing.T) {
+	rec := &recordingRequester{resp: []byte(`{"id":"build-1","data":{"kind":"terraform","services":[
+	  {"name":"terraform","failing":true,"lines":["Error: boom"],"truncated":false,"total_lines":1}]},"links":{}}`)}
+
+	out, err := newFailureTool(rec, "get_build_logs").Execute(context.Background(), json.RawMessage(
+		`{"environment_id":"env-123","kind":"terraform"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rec.uri, "kind=terraform") || !strings.Contains(out, "| Error: boom") {
+		t.Errorf("request %s, output:\n%s", rec.uri, out)
+	}
+}
+
+// A failure of an environment that runs Terraform points at its Terraform log
+func TestFailureTool_GetFailureDetails_TerraformLogsHint(t *testing.T) {
+	resp := strings.Replace(failedBuildResponse, `"links": {}`,
+		`"links": {"terraform_logs": "/api/v1/environment/env-123/logs?build_id=build-1&kind=terraform"}`, 1)
+	rec := &recordingRequester{resp: []byte(resp)}
+
+	out, err := newFailureTool(rec, "get_failure_details").Execute(
+		context.Background(), json.RawMessage(`{"environment_id":"env-123","build_id":"build-1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `get_build_logs(environment_id="env-123", build_id="build-1", kind="terraform")`) {
+		t.Errorf("expected a pointer to the Terraform log:\n%s", out)
+	}
+}

@@ -34,8 +34,9 @@ var extendedToolDefinitions = map[string]ToolDefinition{
 	},
 	"get_build_logs": {
 		Name: "get_build_logs",
-		Description: "Get a build's stored logs: kind=build (image builds), run (service output) or crash " +
-			"(crashed containers). Works after the environment stopped or the pods were cleaned up. " +
+		Description: "Get a build's stored logs: kind=build (image builds), run (service output), crash " +
+			"(crashed containers) or terraform (the infra config's Terraform init and apply, as one service named terraform; " +
+			"kept 7 days). Works after the environment stopped or the pods were cleaned up. " +
 			"With service_name, returns that service's last `tail` lines, `offset` lines before the end; " +
 			"follow the returned offset for older lines. Without service_name, returns the end of every " +
 			"service's log, failing services first (kind=build: failed images only unless failed_only=false). " +
