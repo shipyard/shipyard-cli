@@ -221,10 +221,11 @@ func BuildLogsSchema() map[string]interface{} {
 				"description": "Build ID from get_build_history. Defaults to the latest build",
 			},
 			"kind": map[string]interface{}{
-				"type":        "string",
-				"enum":        []string{"build", "run", "crash"},
-				"description": "build: image build output. run: service output. crash: output of crashed containers",
-				"default":     "run",
+				"type": "string",
+				"enum": []string{"build", "run", "crash", "terraform"},
+				"description": "build: image build output. run: service output. crash: output of crashed containers. " +
+					"terraform: the infra config's Terraform init and apply output (one service, terraform; secrets and resource IDs hidden)",
+				"default": "run",
 			},
 			"service_name": map[string]interface{}{
 				"type":        "string",

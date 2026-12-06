@@ -16,7 +16,7 @@ import (
 	"github.com/shipyard/shipyard-cli/pkg/requests/uri"
 )
 
-const logKindsHint = "build, run or crash"
+const logKindsHint = "build, run, crash or terraform"
 
 type failureSummary struct {
 	Phase      *string  `json:"phase"`
@@ -72,6 +72,10 @@ type failureResponse struct {
 		// ServicesTruncated means services were left out to keep the response within its size limit
 		ServicesTruncated bool `json:"services_truncated"`
 	} `json:"data"`
+	Links struct {
+		// TerraformLogs is set for an environment whose infra config runs Terraform
+		TerraformLogs string `json:"terraform_logs"`
+	} `json:"links"`
 }
 
 func (t *ExtendedTool) executeGetFailureDetails(params json.RawMessage) (string, error) {
@@ -333,6 +337,10 @@ func formatFailureDetails(environmentID string, resp *failureResponse) string {
 			hints = append(hints, fmt.Sprintf("- get_build_logs(environment_id=%q, build_id=%q, kind=\"run\") for every service's run log\n",
 				environmentID, resp.ID))
 		}
+		if resp.Links.TerraformLogs != "" {
+			hints = append(hints, fmt.Sprintf("- get_build_logs(environment_id=%q, build_id=%q, kind=\"terraform\") for Terraform's init and apply output\n",
+				environmentID, resp.ID))
+		}
 		if len(hints) > 0 {
 			b.WriteString("\nMore output:\n" + strings.Join(hints, ""))
 		} else {
@@ -514,7 +522,7 @@ func (t *ExtendedTool) executeGetBuildLogs(params json.RawMessage) (string, erro
 	if toolParams.Kind == "" {
 		toolParams.Kind = "run"
 	}
-	if toolParams.Kind != "build" && toolParams.Kind != "run" && toolParams.Kind != "crash" {
+	if !slices.Contains([]string{"build", "run", "crash", "terraform"}, toolParams.Kind) {
 		return "", errors.ValidationError("get_build_logs", "kind", "kind must be "+logKindsHint)
 	}
 	if toolParams.Tail < 0 || toolParams.Tail > schemas.MaxBuildLogTail {
