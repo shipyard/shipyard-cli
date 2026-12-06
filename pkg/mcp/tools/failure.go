@@ -408,7 +408,9 @@ func nextStep(environmentID string, failure *failureSummary) string {
 			"or credentials. Call get_environment(environment_id=%q) first; a new build may already be running, and if `processing` "+
 			"is true, wait for it. Otherwise rebuild once with rebuild_environment(environment_id=%q). If that build fails the same "+
 			"way, fix what the reason and Detail line name in the project's repository (Terraform providers, module sources or "+
-			"backend; a Helm subchart's repository URL or credentials), then push the fix.\n", environmentID, environmentID)
+			"backend; a Helm subchart's repository URL or version), then push the fix. A Helm chart repository's credentials, "+
+			"and the addresses and plain-HTTP repositories the cluster refuses, are Shipyard settings, not the repository's: "+
+			"when the Detail line points at those, tell the user to change them in Shipyard instead.\n", environmentID, environmentID)
 	case "enable_helm_environments":
 		return "Next step: Helm chart environments aren't enabled for this organization, and no change to the repository fixes that. " +
 			"Stop and tell the user to ask Shipyard support to enable them.\n"
