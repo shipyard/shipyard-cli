@@ -543,6 +543,14 @@ Creating one:
 `get_environment` reports `source_type: HELM` and lists the exposed services
 with their URLs; `primary` marks the one on the environment's own URL.
 
+`get_services` lists a Helm chart app's workloads as found in its namespace
+(a Deployment `myrelease-web` is `myrelease-web`), and `get_logs`,
+`exec_service` and `port_forward` take those names, or the part after the
+release prefix (`web`) when only one workload ends that way. Two services
+sharing a name are listed by kind-qualified names (`deployment/cache`,
+`statefulset/cache`, `backing/preview-postgres`), which the tools take too.
+They need port forwarding enabled for the environment.
+
 An app counts as the one for a repo and branch only through its code repo, so
 a Helm app's chart or values repo can be another app's code repo. A create of
 a Helm app on a branch that already has a compose app returns that app with
@@ -578,6 +586,12 @@ What persists:
 - A revived environment starts empty: new volumes, preview databases included.
   To get data back, load a snapshot with `load_snapshot`.
 
+The backing services are services too: `get_logs`, `exec_service` and
+`port_forward` take `aws-emulator`, `preview-postgres` and `preview-mysql`, in
+Compose and Helm chart apps alike. `port_forward` on one also says how to
+connect (the emulator's endpoint and dummy credentials, a database's client
+command and where its admin password is), never the password itself.
+
 A failed infra step shows up in `get_failure_details` with `next_step`
 `fix_infra` and Terraform's own error. A bad chart or `.shipyard/helm.yml` shows
 up with `next_step` `fix_config`.
@@ -601,7 +615,7 @@ from every restart of a crash loop, is shown once with a count.
 
 | Tool | What it does |
 |---|---|
-| `get_services` | List an environment's enabled services and exposed ports; a service that isn't listed is disabled |
+| `get_services` | List an environment's services and their ports: a Compose app's enabled services (one that isn't listed is disabled), or a Helm chart app's workloads, plus the backing services (`aws-emulator`, `preview-postgres`, `preview-mysql`, marked `backing: true`). `get_logs`, `exec_service` and `port_forward` take any of these names |
 | `get_logs` | Get live logs from a service in a running environment; `previous: true` returns the crashed container's last run (an init container or sidecar if that is what crashed), with its restart count, exit code and termination reason |
 | `restart_service` | Restart one service without rebuilding the environment |
 | `exec_service` | Run a non-interactive command in a service container. Off by default; see below |

@@ -25,7 +25,13 @@ The session keeps the environment from being stopped as idle only while you type
 Pass any command arguments after a double slash.
 
 shipyard exec --env 123 --service web -- ls -l -a
-shipyard exec --env 123 --service web -- bash`,
+shipyard exec --env 123 --service web -- bash
+
+The service is a Compose service, a Helm chart workload (its full name, or the
+part after the release prefix, such as "web" for "myrelease-web"), or a backing
+service: aws-emulator, preview-postgres or preview-mysql. 'shipyard get services'
+lists them; services that share a name are listed by kind-qualified names, such as
+deployment/cache or backing/preview-postgres.`,
 		SilenceUsage: true,
 		PreRun: func(cmd *cobra.Command, args []string) {
 			_ = viper.BindPFlag("service", cmd.Flags().Lookup("service"))
@@ -52,12 +58,7 @@ func handleExecCmd(c client.Client, args []string) error {
 
 	serviceName := viper.GetString("service")
 	id := viper.GetString("env")
-	svc, err := c.FindService(serviceName, id)
-	if err != nil {
-		return err
-	}
-
-	k, err := k8s.New(c, id, svc)
+	k, _, err := k8s.Open(c, id, serviceName)
 	if err != nil {
 		return err
 	}

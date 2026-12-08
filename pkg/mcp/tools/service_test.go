@@ -10,7 +10,6 @@ import (
 	"github.com/shipyard/shipyard-cli/pkg/client"
 	"github.com/shipyard/shipyard-cli/pkg/k8s"
 	mcperrors "github.com/shipyard/shipyard-cli/pkg/mcp/errors"
-	"github.com/shipyard/shipyard-cli/pkg/types"
 )
 
 func TestServiceTool_Definition(t *testing.T) {
@@ -24,7 +23,11 @@ func TestServiceTool_Definition(t *testing.T) {
 			name:         "get_services tool definition",
 			toolName:     "get_services",
 			expectedName: "get_services",
-			expectedDesc: "List the enabled services in an environment. A Compose service that is not listed is disabled for this environment, so other services can't reach it",
+			expectedDesc: "List the services in an environment: a Compose app's enabled services, or a Helm chart app's " +
+				"workloads (Deployments, StatefulSets, Jobs), plus the backing services Shipyard runs for either (aws-emulator, " +
+				"preview-postgres, preview-mysql), marked backing: true. Each has the container ports its pods declare. " +
+				"exec_service, get_logs and port_forward take any of these names. A Compose service that is not listed is " +
+				"disabled for this environment, so other services can't reach it",
 		},
 		{
 			// NewServiceTool leaves exec disabled, and the description says so:
@@ -41,7 +44,8 @@ func TestServiceTool_Definition(t *testing.T) {
 			name:         "port_forward tool definition",
 			toolName:     "port_forward",
 			expectedName: "port_forward",
-			expectedDesc: "Port forward services to local machine",
+			expectedDesc: "Port forward a service, a Helm chart workload or a backing service (aws-emulator, preview-postgres, " +
+				"preview-mysql) to the local machine. Returns the CLI command to run, and for a backing service how to connect",
 		},
 	}
 
@@ -171,14 +175,66 @@ func TestServiceTool_Execute_PortForward_Command(t *testing.T) {
 	tool := NewServiceTool(mockClient, "port_forward")
 
 	result, err := tool.Execute(context.Background(),
-		[]byte(`{"environment_id":"env-123","service_name":"web; rm x","ports":["8080:80","3000:3000"]}`))
+		[]byte(`{"environment_id":"env-123","service_name":"deployment/release.web","ports":["8080:80","3000"]}`))
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
 
-	want := "shipyard port-forward --env env-123 --service 'web; rm x' --ports 8080:80,3000:3000"
+	want := "shipyard port-forward --env env-123 --service deployment/release.web --ports 8080:80,3000"
 	if !strings.Contains(result, want) {
 		t.Errorf("Expected result to contain %q, got: %s", want, result)
+	}
+}
+
+// exec_service and port_forward check service_name the way get_logs does: a
+// name with shell characters never reaches a command line.
+func TestServiceTool_RejectsInvalidServiceNames(t *testing.T) {
+	mockClient := client.New(&servicesMockRequester{}, func() string { return "test-org" })
+	for _, name := range []string{"port_forward", "exec_service"} {
+		tool := NewServiceTool(mockClient, name)
+		_, err := tool.Execute(context.Background(),
+			[]byte(`{"environment_id":"env-123","service_name":"web; rm x","ports":["80"],"command":["ls"]}`))
+		if err == nil || !strings.Contains(err.Error(), "service_name") {
+			t.Errorf("%s: expected a service_name error, got %v", name, err)
+		}
+	}
+}
+
+// A backing service's port-forward command comes with how to connect to it,
+// and the hint names no secret.
+func TestServiceTool_Execute_PortForward_BackingHint(t *testing.T) {
+	mockClient := client.New(&servicesMockRequester{}, func() string { return "test-org" })
+	tool := NewServiceTool(mockClient, "port_forward")
+
+	result, err := tool.Execute(context.Background(),
+		[]byte(`{"environment_id":"env-123","service_name":"aws-emulator","ports":["4567:4566"]}`))
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	for _, want := range []string{"aws --endpoint-url http://localhost:4567", "AWS_ACCESS_KEY_ID=test", "us-east-1"} {
+		if !strings.Contains(result, want) {
+			t.Errorf("Expected result to contain %q, got: %s", want, result)
+		}
+	}
+
+	result, err = tool.Execute(context.Background(),
+		[]byte(`{"environment_id":"env-123","service_name":"preview-postgres","ports":["5433:5432"]}`))
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	for _, want := range []string{"psql -h localhost -p 5433 -U postgres", "--service backing/preview-postgres -- cat"} {
+		if !strings.Contains(result, want) {
+			t.Errorf("Expected result to contain %q, got: %s", want, result)
+		}
+	}
+
+	result, err = tool.Execute(context.Background(),
+		[]byte(`{"environment_id":"env-123","service_name":"web","ports":["8080:80"]}`))
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if strings.Contains(result, "Once it is running") {
+		t.Errorf("a non-backing service got a connection hint: %s", result)
 	}
 }
 
@@ -217,7 +273,7 @@ func (f *fakeExecutor) ExecCapture(ctx context.Context, command []string, maxByt
 func execToolWith(fake *fakeExecutor) *ServiceTool {
 	mockClient := client.New(&servicesMockRequester{}, func() string { return "test-org" })
 	tool := NewServiceToolWithExec(mockClient, "exec_service", true)
-	tool.newExecutor = func(client.Client, string, *types.Service) (podExecutor, error) {
+	tool.newExecutor = func(client.Client, string, string) (podExecutor, error) {
 		return fake, nil
 	}
 
@@ -397,7 +453,7 @@ func TestServiceTool_ExecService_DescriptionFollowsTheGate(t *testing.T) {
 func TestServiceTool_ExecService_PodFailureKeepsItsReason(t *testing.T) {
 	mockClient := client.New(&servicesMockRequester{}, func() string { return "test-org" })
 	tool := NewServiceToolWithExec(mockClient, "exec_service", true)
-	tool.newExecutor = func(client.Client, string, *types.Service) (podExecutor, error) {
+	tool.newExecutor = func(client.Client, string, string) (podExecutor, error) {
 		return nil, goerrors.New("failed to retrieve kubeconfig: application kubeconfig not found!")
 	}
 
@@ -418,5 +474,51 @@ func TestServiceTool_ExecService_PodFailureKeepsItsReason(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "'requested' not found") {
 		t.Errorf("the reason was rewritten into a missing-service error: %v", err)
+	}
+}
+
+// Ports end up in a command line and in a hint's client commands, so anything
+// but [local:]remote port numbers is refused before either is written.
+func TestServiceTool_PortForward_RejectsInvalidPorts(t *testing.T) {
+	mockClient := client.New(&servicesMockRequester{}, func() string { return "test-org" })
+	tool := NewServiceTool(mockClient, "port_forward")
+	for _, ports := range []string{
+		`["5433$(touch /tmp/pwn):5432"]`,
+		`["5432; rm -rf ~"]`,
+		`["80","8080:80 x"]`,
+		`["70000"]`,
+		`["5432:"]`,
+		`["1:2:3"]`,
+	} {
+		result, err := tool.Execute(context.Background(),
+			[]byte(`{"environment_id":"env-123","service_name":"preview-postgres","ports":`+ports+`}`))
+		if err == nil || !strings.Contains(err.Error(), "ports") {
+			t.Errorf("ports %s: expected a ports error, got %v (result %q)", ports, err, result)
+		}
+	}
+}
+
+// A backing/ qualifier still gets the backing service's hint; another
+// qualifier names an app workload, which gets none.
+func TestServiceTool_PortForward_QualifiedBackingHint(t *testing.T) {
+	mockClient := client.New(&servicesMockRequester{}, func() string { return "test-org" })
+	tool := NewServiceTool(mockClient, "port_forward")
+
+	result, err := tool.Execute(context.Background(),
+		[]byte(`{"environment_id":"env-123","service_name":"backing/preview-postgres","ports":["5433:5432"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result, "psql -h localhost -p 5433 -U postgres") {
+		t.Errorf("backing/preview-postgres got no DB hint: %s", result)
+	}
+
+	result, err = tool.Execute(context.Background(),
+		[]byte(`{"environment_id":"env-123","service_name":"statefulset/preview-postgres","ports":["5433:5432"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(result, "Once it is running") {
+		t.Errorf("an app workload got the backing hint: %s", result)
 	}
 }

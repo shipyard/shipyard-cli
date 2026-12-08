@@ -317,6 +317,18 @@ shipyard detached delete {application_build_uuid}
 shipyard get services --env {environment_uuid}
 ```
 
+A Compose app lists its services. A Helm chart app lists the workloads its chart runs (Deployments,
+StatefulSets, Jobs and so on, with the container ports their pods declare). Both also list the
+backing services Shipyard runs for the app, marked `backing`: `aws-emulator`, `preview-postgres`
+and `preview-mysql`. `exec`, `logs` and `port-forward` take any of these names. For a Helm workload
+you can also drop the release prefix (`--service web` for `myrelease-web`) when only one workload
+ends that way. When two services share a name (a Deployment and a StatefulSet both called `cache`,
+or a workload named like a backing service), `get services` lists them by kind-qualified names such
+as `deployment/cache`, `statefulset/cache` or `backing/preview-postgres`; pass one of those.
+
+All of this needs port forwarding enabled for the environment. Without it, a Compose app lists
+its services alone and `exec`, `logs` and `port-forward` say port forwarding is off.
+
 ### Exec into a running environment's service
 
 Execute any command with any arguments and flags in a given service for a **running** environment. Pass any command
@@ -330,6 +342,15 @@ shipyard exec --env {environment_uuid} --service {service_name} -- bash
 
 ```bash
 shipyard port-forward --env {environment_uuid} --service {service_name} --ports {local_port}:{service_container_port}
+```
+
+Port-forwarding a backing service prints how to connect to it: for `aws-emulator`, the
+`--endpoint-url` and the emulator's dummy `test` credentials; for a preview database, the client
+command and how to read its admin password from its pod.
+
+```bash
+shipyard port-forward --env {environment_uuid} --service aws-emulator --ports 4566:4566
+shipyard port-forward --env {environment_uuid} --service preview-postgres --ports 5433:5432
 ```
 
 An open `port-forward` or `logs --follow` keeps the environment from being stopped as idle for up to 12 hours.

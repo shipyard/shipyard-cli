@@ -5,6 +5,20 @@ type Service struct {
 	Ports         []string `json:"ports"`
 	SanitizedName string   `json:"sanitized_name"`
 	URL           string   `json:"url"`
+
+	// The fields below are set only for services found in the environment's
+	// namespace rather than in core's list: a Helm chart's workloads, and the
+	// backing services (AWS emulator, preview databases) of either kind of app.
+
+	// Kind is the workload's kind, such as Deployment or StatefulSet.
+	Kind string `json:"kind,omitempty"`
+	// Backing marks a backing service Shipyard runs for the app.
+	Backing bool `json:"backing,omitempty"`
+	// Workload is the service's kind-qualified name, such as
+	// deployment/web or backing/aws-emulator: its pods are those whose
+	// owning workload (or backing service) it names. Empty for a Compose
+	// service, whose pods carry its sanitized name as their component label.
+	Workload string `json:"-"`
 }
 
 type Environment struct {
@@ -25,7 +39,13 @@ type EnvironmentAttributes struct {
 	BypassToken string    `json:"bypass_token"`
 	Projects    []Project `json:"projects"`
 	Services    []Service `json:"services"`
+	// SourceType is COMPOSE, K8S or HELM (a Helm chart app); empty from an
+	// older Shipyard.
+	SourceType string `json:"source_type"`
 }
+
+// SourceHelm is the SourceType of a Helm chart app.
+const SourceHelm = "HELM"
 
 type Volume struct {
 	Attributes VolumeAttributes `json:"attributes"`

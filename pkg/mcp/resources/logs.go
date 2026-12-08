@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/shipyard/shipyard-cli/pkg/client"
+	"github.com/shipyard/shipyard-cli/pkg/mcp/validation"
 	"github.com/shipyard/shipyard-cli/pkg/services/logs"
 )
 
@@ -24,7 +26,10 @@ func NewLogsResource(client client.Client) *LogsResource {
 	return &LogsResource{
 		client:      client,
 		logsService: logs.NewLogsManager(client),
-		uriPattern:  regexp.MustCompile(`^logs://([^/]+)/([^/?]+)(?:\?(.+))?$`),
+		// The service may carry a kind qualifier, as a path segment
+		// (logs://env/deployment/cache) or escaped (deployment%2Fcache).
+		uriPattern: regexp.MustCompile(
+			`^logs://([^/?]+)/((?:[a-z][a-z0-9]{0,62}/)?[^/?]+)(?:\?(.+))?$`),
 	}
 }
 
@@ -50,14 +55,10 @@ func (r *LogsResource) Definition() ResourceDefinition {
 // GetContent returns a reader for the logs
 func (r *LogsResource) GetContent(ctx context.Context, uri string) (io.Reader, string, error) {
 	// Parse the URI
-	matches := r.uriPattern.FindStringSubmatch(uri)
-	if len(matches) < 3 {
-		return nil, "", fmt.Errorf("invalid logs URI format. Expected: logs://{environment_id}/{service_name}")
+	environmentID, serviceName, queryParams, err := r.parseURI(uri)
+	if err != nil {
+		return nil, "", err
 	}
-
-	environmentID := matches[1]
-	serviceName := matches[2]
-	queryParams := matches[3]
 
 	// Parse query parameters
 	tailLines := int64(100)
@@ -90,18 +91,30 @@ func (r *LogsResource) GetContent(ctx context.Context, uri string) (io.Reader, s
 
 // IsAvailable checks if the resource is available at the given URI
 func (r *LogsResource) IsAvailable(ctx context.Context, uri string) bool {
-	// Parse the URI
+	// Only the URI's shape: reading it finds the service, and says why when it
+	// can't. Finding it here would fetch the environment's kubeconfig twice.
+	_, _, _, err := r.parseURI(uri)
+	return err == nil
+}
+
+// parseURI splits logs://{environment_id}/{service_name}?query, unescaping
+// the service name, and validates both IDs as the get_logs tool does.
+func (r *LogsResource) parseURI(uri string) (envID, serviceName, query string, err error) {
 	matches := r.uriPattern.FindStringSubmatch(uri)
 	if len(matches) < 3 {
-		return false
+		return "", "", "", fmt.Errorf("invalid logs URI format. Expected: logs://{environment_id}/{service_name}")
 	}
-
-	environmentID := matches[1]
-	serviceName := matches[2]
-
-	// Check if the service exists
-	_, err := r.client.FindService(serviceName, environmentID)
-	return err == nil
+	serviceName, err = url.PathUnescape(matches[2])
+	if err != nil {
+		return "", "", "", fmt.Errorf("invalid service name in logs URI: %w", err)
+	}
+	if err := validation.ValidateEnvironmentID(matches[1]); err != nil {
+		return "", "", "", err
+	}
+	if err := validation.ValidateServiceName(serviceName); err != nil {
+		return "", "", "", err
+	}
+	return matches[1], serviceName, matches[3], nil
 }
 
 // GetResourceTemplate returns the template definition for listing resources

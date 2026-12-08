@@ -50,18 +50,45 @@ func ValidateServiceName(name string) error {
 		return fmt.Errorf("service_name cannot be empty")
 	}
 
-	if len(name) > 100 {
-		return fmt.Errorf("service_name '%s' too long (maximum 100 characters). Provided length: %d", name, len(name))
+	if len(name) > maxServiceNameLength {
+		return fmt.Errorf("service_name '%s' too long (maximum %d characters). Provided length: %d",
+			name, maxServiceNameLength, len(name))
 	}
 
-	// Service names should follow similar naming conventions
-	validName := regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
-	if !validName.MatchString(name) {
-		return fmt.Errorf("service_name '%s' contains invalid characters. Only alphanumeric characters, hyphens (-), and underscores (_) are allowed", name)
+	object := name
+	if _, after, qualified := strings.Cut(name, "/"); qualified {
+		object = after
+	}
+	if len(object) > maxObjectNameLength {
+		return fmt.Errorf("service_name '%s' too long: the name after any kind may have at most %d characters",
+			name, maxObjectNameLength)
+	}
+
+	if !validServiceName.MatchString(name) || strings.Contains(name, "..") {
+		return fmt.Errorf("service_name '%s' contains invalid characters. Use a service name of letters, digits, "+
+			"hyphens (-), underscores (_) and dots (.), optionally qualified by its kind, as get_services "+
+			"lists it, such as deployment/, statefulset/ or backing/ (for example "+
+			"'web', 'release.api' or 'backing/preview-postgres')", name)
 	}
 
 	return nil
 }
+
+// maxServiceNameLength fits a Kubernetes object name (253) and a kind
+// qualifier of up to 63 characters and its slash.
+const (
+	maxObjectNameLength  = 253
+	maxServiceNameLength = 63 + 1 + maxObjectNameLength
+)
+
+// validServiceName is a Compose service name or a Kubernetes object name, with
+// at most one kind qualifier: a Helm chart's workloads and the backing
+// services are named so when a bare name is ambiguous. The qualifier is any
+// lowercase kind (deployment, statefulset, replicaset, backing, ...), since
+// discovery names a pod by whatever kind owns it; a kind nothing has matches
+// no service.
+var validServiceName = regexp.MustCompile(
+	`^([a-z][a-z0-9]{0,62}/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 
 // ValidateRepoName validates repository name format
 func ValidateRepoName(name string) error {

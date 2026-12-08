@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,12 +28,13 @@ import (
 
 	"github.com/shipyard/shipyard-cli/pkg/client"
 	"github.com/shipyard/shipyard-cli/pkg/display"
+	"github.com/shipyard/shipyard-cli/pkg/requests"
 	"github.com/shipyard/shipyard-cli/pkg/types"
 )
 
 type Service struct {
 	restConfig *rest.Config
-	clientSet  *kubernetes.Clientset
+	clientSet  kubernetes.Interface
 	client     client.Client
 	namespace  string
 	pod        string
@@ -43,14 +45,129 @@ type Service struct {
 	pods []v1.Pod
 }
 
+// New connects to the pod of svc, a service of environment id.
 func New(c client.Client, id string, svc *types.Service) (*Service, error) {
+	s, err := connect(c, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.use(context.TODO(), svc); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// Open finds the service named serviceName in environment id and connects to
+// its pod. A service core lists (a Compose service) is used as it is. Any
+// other name is looked up among the namespace's pods: a Helm chart's
+// workloads, and the backing services (AWS emulator, preview databases) of
+// either kind of app. It returns the service it found, too.
+func Open(c client.Client, id, serviceName string) (*Service, *types.Service, error) {
+	if serviceName == "" {
+		return nil, nil, fmt.Errorf("service name not provided")
+	}
+	attrs, err := envAttributes(c, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	s, err := connect(c, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	svc, err := s.find(context.TODO(), attrs, serviceName)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.use(context.TODO(), svc); err != nil {
+		return nil, nil, err
+	}
+	return s, svc, nil
+}
+
+// FindService resolves serviceName in environment id the way Open does,
+// without connecting to a pod.
+func FindService(c client.Client, id, serviceName string) (*types.Service, error) {
+	if serviceName == "" {
+		return nil, fmt.Errorf("service name not provided")
+	}
+	attrs, err := envAttributes(c, id)
+	if err != nil {
+		return nil, err
+	}
+	s, err := connect(c, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.find(context.TODO(), attrs, serviceName)
+}
+
+// ListServices lists environment id's services: core's list for a Compose
+// app, the workloads in its namespace for a Helm chart app, and for both the
+// backing services. A Compose app whose kubeconfig can't be had (port
+// forwarding off, or not running) gets core's list alone, as before.
+func ListServices(c client.Client, id string) ([]types.Service, error) {
+	attrs, err := envAttributes(c, id)
+	if err != nil {
+		return nil, err
+	}
+	var svcs []types.Service
+	s, err := connect(c, id)
+	if err == nil {
+		var ws []workload
+		if ws, err = s.discover(context.TODO()); err == nil {
+			svcs = services(attrs, ws)
+		}
+	}
+	if err != nil {
+		if isHelm(attrs) {
+			return nil, err
+		}
+		log.Printf("Listing core's services only, without backing services: %v", err)
+		svcs = attrs.Services
+	}
+	if len(svcs) == 0 {
+		return nil, fmt.Errorf("no services found for environment, check if it's running")
+	}
+	return svcs, nil
+}
+
+func envAttributes(c client.Client, id string) (types.EnvironmentAttributes, error) {
+	if id == "" {
+		return types.EnvironmentAttributes{}, fmt.Errorf("environment ID not provided")
+	}
+	env, err := c.EnvByID(id)
+	if err != nil {
+		return types.EnvironmentAttributes{}, err
+	}
+	return env.Data.Attributes, nil
+}
+
+// ConnectError is a failure to reach the environment's cluster (its
+// kubeconfig, or the client made from it), as opposed to a service that
+// isn't there.
+type ConnectError struct{ Err error }
+
+func (e *ConnectError) Error() string { return e.Err.Error() }
+func (e *ConnectError) Unwrap() error { return e.Err }
+
+// connect is newService, its errors a *ConnectError.
+func connect(c client.Client, id string) (*Service, error) {
+	s, err := newService(c, id)
+	if err != nil {
+		return nil, &ConnectError{Err: err}
+	}
+	return s, nil
+}
+
+// newService fetches environment id's kubeconfig and makes a client for its namespace.
+func newService(c client.Client, id string) (*Service, error) {
 	s := Service{client: c}
 	// Kept in memory: logs, exec and port-forward don't need a file, and
 	// ~/.shipyard/kubeconfig belongs to telepresence, whose session for another
 	// environment may be using it. The MCP get_logs tool is labeled read-only.
 	body, err := fetchKubeconfig(c, id)
 	if err != nil {
-		return nil, fmt.Errorf("failed to retrieve kubeconfig: %w", err)
+		return nil, fmt.Errorf("failed to retrieve kubeconfig: %w", kubeconfigError(err))
 	}
 	cfg, err := clientcmd.NewClientConfigFromBytes(body)
 	if err != nil {
@@ -79,15 +196,68 @@ func New(c client.Client, id string, svc *types.Service) (*Service, error) {
 		return nil, err
 	}
 	s.clientSet = clientSet
+	return &s, nil
+}
 
-	pod, err := s.podForService(svc)
+// ErrPortForwardingDisabled is returned when Shipyard won't give out an
+// environment's kubeconfig, which exec, logs and port-forward all need.
+var ErrPortForwardingDisabled = errors.New("port forwarding is not enabled for this environment: " +
+	"turn it on for the org or the app in Shipyard (a Helm chart environment also needs a Shipyard cluster " +
+	"version that allows it), then try again")
+
+// kubeconfigError explains the kubeconfig endpoint's refusals.
+func kubeconfigError(err error) error {
+	apiErr, ok := requests.AsAPIError(err)
+	if !ok {
+		return err
+	}
+	msg := strings.ToLower(apiErr.Error())
+	switch {
+	case strings.Contains(msg, "port forwarding not enabled"):
+		return fmt.Errorf("%w (%v)", ErrPortForwardingDisabled, err)
+	case apiErr.StatusCode == http.StatusNotFound && strings.Contains(msg, "kubeconfig"):
+		return fmt.Errorf("%v: the environment may not be running; if it is, %w", err, ErrPortForwardingDisabled)
+	}
+	return err
+}
+
+// find resolves name among the environment's services (see Open).
+func (c *Service) find(ctx context.Context, attrs types.EnvironmentAttributes, name string) (*types.Service, error) {
+	// Core's list names a Compose app's services. A Helm chart app's pods
+	// don't carry the component label that list leads to, so it is found by
+	// discovery alone.
+	if !isHelm(attrs) {
+		for i := range attrs.Services {
+			if attrs.Services[i].Name == name {
+				return &attrs.Services[i], nil
+			}
+		}
+	}
+	ws, err := c.discover(ctx)
 	if err != nil {
 		return nil, err
 	}
-	s.pod = pod.Name
-	s.container = defaultContainer(pod)
+	return resolve(attrs, ws, name)
+}
 
-	return &s, nil
+// discover lists the namespace's pods and groups them into services.
+func (c *Service) discover(ctx context.Context) ([]workload, error) {
+	pods, err := c.clientSet.CoreV1().Pods(c.namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list the environment's pods: %w", err)
+	}
+	return discover(pods.Items), nil
+}
+
+// use points this Service at svc's best pod and its default container.
+func (c *Service) use(ctx context.Context, svc *types.Service) error {
+	pod, err := c.podForService(ctx, svc)
+	if err != nil {
+		return err
+	}
+	c.pod = pod.Name
+	c.container = defaultContainer(pod)
+	return nil
 }
 
 func (c *Service) Exec(args []string, input *InputActivity) error {
@@ -363,22 +533,35 @@ func (c *Service) PortForward(ports []string) error {
 	return nil
 }
 
-// podForService uses the service's sanitized name to find the pod in a given namespace.
-func (c *Service) podForService(svc *types.Service) (v1.Pod, error) {
-	options := metav1.ListOptions{
-		LabelSelector: "component=" + svc.SanitizedName,
+// podForService finds svc's pods in the namespace and returns the best one to
+// connect to (see sortPods). A Compose service's pods carry its sanitized name
+// as their component label. A service found in the namespace gets its pods
+// listed again and kept by the identity discovery gave them (svc.Workload),
+// so no label only some replicas carry narrows the choice.
+func (c *Service) podForService(ctx context.Context, svc *types.Service) (v1.Pod, error) {
+	var selector string
+	switch {
+	case svc.Workload == "":
+		selector = "component=" + svc.SanitizedName
+	case svc.Backing:
+		// A backing service's identity is this label, so it narrows nothing away.
+		selector = infraComponentLabel + "=" + svc.Name
 	}
-
-	pods, err := c.clientSet.CoreV1().Pods(c.namespace).List(context.TODO(), options)
+	pods, err := c.clientSet.CoreV1().Pods(c.namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
 	if err != nil {
 		return v1.Pod{}, err
 	}
 
-	if len(pods.Items) == 0 {
+	items := pods.Items
+	if svc.Workload != "" {
+		items = selectPods(items, svc)
+	}
+	if len(items) == 0 {
 		return v1.Pod{}, fmt.Errorf("no pod found for service %s", svc.Name)
 	}
-	c.pods = pods.Items
-	return pods.Items[0], nil
+	sortPods(items)
+	c.pods = items
+	return items[0], nil
 }
 
 // ContainerState describes a service container's restarts and how it last stopped.
