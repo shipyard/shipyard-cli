@@ -19,6 +19,10 @@ import (
 
 const testNS = "app-ns"
 
+// shipyardComponent is the label Shipyard's Helm post-renderer puts on chart
+// pods. Discovery doesn't rely on it: only some replicas carry it mid-upgrade.
+const shipyardComponent = "shipyard.build/component"
+
 type podOpt func(*v1.Pod)
 
 func newPod(name string, opts ...podOpt) *v1.Pod {
@@ -87,11 +91,11 @@ func fakeService(pods ...*v1.Pod) *Service {
 // services and a Terraform runner pod.
 func helmEnv() *Service {
 	return fakeService(
-		newPod("myrel-web-5d4f-abcde", deployment("myrel-web", "5d4f"), label(componentLabel, "myrel-web"),
+		newPod("myrel-web-5d4f-abcde", deployment("myrel-web", "5d4f"), label(shipyardComponent, "myrel-web"),
 			label(appComponentLabel, "frontend"), ports(8080)),
-		newPod("myrel-web-5d4f-old", deployment("myrel-web", "5d4f"), label(componentLabel, "myrel-web"),
+		newPod("myrel-web-5d4f-old", deployment("myrel-web", "5d4f"), label(shipyardComponent, "myrel-web"),
 			phase(v1.PodRunning, false), ports(8080)),
-		newPod("myrel-postgresql-0", owner("StatefulSet", "myrel-postgresql"), label(componentLabel, "myrel-postgresql"),
+		newPod("myrel-postgresql-0", owner("StatefulSet", "myrel-postgresql"), label(shipyardComponent, "myrel-postgresql"),
 			label(appNameLabel, "postgresql"), ports(5432)),
 		newPod("myrel-worker-7c9b-xyz12", deployment("myrel-worker", "7c9b"), ports(9000)),
 		newPod("aws-emulator-6f-aaaaa", deployment(AWSEmulatorService, "6f"), label(infraComponentLabel, AWSEmulatorService),
@@ -172,13 +176,13 @@ func TestFindAndConnectHelmEnvironment(t *testing.T) {
 
 func TestFindHelmEnvironmentErrors(t *testing.T) {
 	s := fakeService(
-		newPod("a-api-1", owner("StatefulSet", "a-api"), label(componentLabel, "a-api")),
-		newPod("b-api-1", owner("StatefulSet", "b-api"), label(componentLabel, "b-api")),
+		newPod("a-api-1", owner("StatefulSet", "a-api"), label(shipyardComponent, "a-api")),
+		newPod("b-api-1", owner("StatefulSet", "b-api"), label(shipyardComponent, "b-api")),
 		newPod("aws-emulator-1", label(infraComponentLabel, AWSEmulatorService)),
 	)
 
 	_, err := s.find(context.Background(), helmAttrs, "api")
-	if err == nil || !strings.Contains(err.Error(), "ambiguous") || !strings.Contains(err.Error(), "a-api, b-api") {
+	if err == nil || !strings.Contains(err.Error(), "ambiguous") || !strings.Contains(err.Error(), "statefulset/a-api, statefulset/b-api") {
 		t.Errorf("ambiguous: got %v", err)
 	}
 
@@ -203,7 +207,7 @@ func TestComposeEnvironmentWithBackingServices(t *testing.T) {
 		Services:   []types.Service{{Name: "web", SanitizedName: "web", Ports: []string{"80"}}},
 	}
 	s := fakeService(
-		newPod("web-1", deployment("web", "1a"), label("component", "web"), label(componentLabel, "web")),
+		newPod("web-1", deployment("web", "1a"), label("component", "web"), label(shipyardComponent, "web")),
 		newPod("mysql-1", deployment(PreviewMySQLService, "2b"), label(infraComponentLabel, PreviewMySQLService), ports(3306)),
 	)
 	ws, err := s.discover(context.Background())
@@ -219,7 +223,7 @@ func TestComposeEnvironmentWithBackingServices(t *testing.T) {
 	}
 
 	svc, err := s.find(context.Background(), attrs, "web")
-	if err != nil || svc.Selector != "" {
+	if err != nil || svc.Workload != "" {
 		t.Fatalf("web: %+v, %v", svc, err)
 	}
 	if err := s.use(context.Background(), svc); err != nil || s.pod != "web-1" {
@@ -289,5 +293,109 @@ func TestPortForwardHint(t *testing.T) {
 	}
 	if hint := PortForwardHint("env-1", &types.Service{Name: "web"}, "80"); hint != "" {
 		t.Errorf("web got a hint: %s", hint)
+	}
+}
+
+// A Deployment and a StatefulSet of one name are two services: the bare name
+// is ambiguous, each qualified name finds its own pods, and get services
+// shows them qualified.
+func TestSameNameDifferentKinds(t *testing.T) {
+	s := fakeService(
+		newPod("cache-6c-aaaaa", deployment("cache", "6c"), ports(6379)),
+		newPod("cache-0", owner("StatefulSet", "cache"), ports(6380)),
+		newPod("web-1", owner("StatefulSet", "web")),
+	)
+	ws, err := s.discover(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, svc := range services(helmAttrs, ws) {
+		names = append(names, svc.Name)
+	}
+	if want := []string{"deployment/cache", "statefulset/cache", "web"}; !reflect.DeepEqual(names, want) {
+		t.Errorf("services = %v, want %v", names, want)
+	}
+
+	_, err = s.find(context.Background(), helmAttrs, "cache")
+	if err == nil || !strings.Contains(err.Error(), "ambiguous") ||
+		!strings.Contains(err.Error(), "deployment/cache, statefulset/cache") {
+		t.Errorf("bare name: got %v", err)
+	}
+
+	for query, wantPod := range map[string]string{
+		"deployment/cache":  "cache-6c-aaaaa",
+		"statefulset/cache": "cache-0",
+		"StatefulSet/cache": "cache-0",
+		"statefulset/web":   "web-1",
+	} {
+		svc, err := s.find(context.Background(), helmAttrs, query)
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		if err := s.use(context.Background(), svc); err != nil || s.pod != wantPod {
+			t.Errorf("%s: pod = %q, %v; want %s", query, s.pod, err, wantPod)
+		}
+	}
+
+	if _, err := s.find(context.Background(), helmAttrs, "job/cache"); err == nil {
+		t.Error("job/cache: expected not found")
+	}
+}
+
+// An app workload named like a backing service doesn't hide it: the bare name
+// is ambiguous, and both qualified names work.
+func TestWorkloadNamedLikeBackingService(t *testing.T) {
+	s := fakeService(
+		newPod("preview-postgres-0", owner("StatefulSet", PreviewPostgresService)),
+		newPod("preview-postgres-8a-bbbbb", deployment(PreviewPostgresService, "8a"),
+			label(infraComponentLabel, PreviewPostgresService)),
+	)
+	_, err := s.find(context.Background(), helmAttrs, PreviewPostgresService)
+	if err == nil || !strings.Contains(err.Error(), "backing/preview-postgres, statefulset/preview-postgres") {
+		t.Errorf("bare name: got %v", err)
+	}
+
+	for query, wantPod := range map[string]string{
+		"backing/" + PreviewPostgresService:     "preview-postgres-8a-bbbbb",
+		"statefulset/" + PreviewPostgresService: "preview-postgres-0",
+	} {
+		svc, err := s.find(context.Background(), helmAttrs, query)
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		if err := s.use(context.Background(), svc); err != nil || s.pod != wantPod {
+			t.Errorf("%s: pod = %q, %v; want %s", query, s.pod, err, wantPod)
+		}
+	}
+}
+
+// Mid-upgrade only the new replica carries Shipyard's label, and it is
+// crash-looping: the healthy unlabeled replica of the same Deployment wins.
+func TestMixedLabelsDuringUpgradePreferHealthyReplica(t *testing.T) {
+	s := fakeService(
+		newPod("api-new1-crash", deployment("api", "new1"), label(shipyardComponent, "api"), phase(v1.PodRunning, false)),
+		newPod("api-old1-ok", deployment("api", "old1"), ports(8080)),
+	)
+	ws, err := s.discover(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := services(helmAttrs, ws); len(got) != 1 || got[0].Name != "api" {
+		t.Fatalf("services = %+v, want one api", got)
+	}
+
+	svc, err := s.find(context.Background(), helmAttrs, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.use(context.Background(), svc); err != nil {
+		t.Fatal(err)
+	}
+	if s.pod != "api-old1-ok" {
+		t.Errorf("pod = %q, want the ready replica api-old1-ok", s.pod)
+	}
+	if len(s.pods) != 2 {
+		t.Errorf("pods = %d, want both replicas", len(s.pods))
 	}
 }

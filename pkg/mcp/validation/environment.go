@@ -50,18 +50,29 @@ func ValidateServiceName(name string) error {
 		return fmt.Errorf("service_name cannot be empty")
 	}
 
-	if len(name) > 100 {
-		return fmt.Errorf("service_name '%s' too long (maximum 100 characters). Provided length: %d", name, len(name))
+	if len(name) > maxServiceNameLength {
+		return fmt.Errorf("service_name '%s' too long (maximum %d characters). Provided length: %d",
+			name, maxServiceNameLength, len(name))
 	}
 
-	// Service names should follow similar naming conventions
-	validName := regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
-	if !validName.MatchString(name) {
-		return fmt.Errorf("service_name '%s' contains invalid characters. Only alphanumeric characters, hyphens (-), and underscores (_) are allowed", name)
+	if !validServiceName.MatchString(name) || strings.Contains(name, "..") {
+		return fmt.Errorf("service_name '%s' contains invalid characters. Use a service name of letters, digits, "+
+			"hyphens (-), underscores (_) and dots (.), optionally qualified by its kind, as get_services "+
+			"lists it: deployment/, statefulset/, job/, daemonset/, pod/ or backing/ (for example "+
+			"'web', 'release.api' or 'backing/preview-postgres')", name)
 	}
 
 	return nil
 }
+
+// maxServiceNameLength fits a Kubernetes object name (253) and its kind qualifier.
+const maxServiceNameLength = 270
+
+// validServiceName is a Compose service name or a Kubernetes object name, with
+// at most one kind qualifier: a Helm chart's workloads and the backing
+// services are named so when a bare name is ambiguous.
+var validServiceName = regexp.MustCompile(
+	`^((deployment|statefulset|job|daemonset|pod|backing)/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 
 // ValidateRepoName validates repository name format
 func ValidateRepoName(name string) error {

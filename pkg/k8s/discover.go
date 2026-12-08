@@ -13,9 +13,6 @@ import (
 
 // Labels Shipyard and Kubernetes put on an environment's pods.
 const (
-	// componentLabel names the workload a pod belongs to. Shipyard sets it on
-	// every pod of a Helm chart environment (and on newer Compose pods).
-	componentLabel = "shipyard.build/component"
 	// infraComponentLabel names a backing service's part: the AWS emulator,
 	// a preview database, or the Terraform runner.
 	infraComponentLabel = "shipyard.build/infra-component"
@@ -44,26 +41,26 @@ type workload struct {
 	pods    []v1.Pod
 }
 
+// BackingKind is the qualifier of a backing service's name: backing/aws-emulator.
+const BackingKind = "backing"
+
 // discover groups an environment's pods into services: one per workload (the
 // Deployment, StatefulSet, Job or DaemonSet that owns them, or the bare pod),
-// and one per backing service. The Terraform runner is left out.
+// and one per backing service. The Terraform runner is left out. Two
+// workloads of one name but different kinds stay apart.
 func discover(pods []v1.Pod) []workload {
-	byName := map[string]*workload{}
+	byKey := map[string]*workload{}
 	var order []string
 	for _, pod := range pods {
 		if pod.Labels[infraComponentLabel] == terraformRunner {
 			continue
 		}
 		svc := serviceOf(pod)
-		key := svc.Name
-		if svc.Backing {
-			key = "backing/" + key
-		}
-		w, ok := byName[key]
+		w, ok := byKey[svc.Workload]
 		if !ok {
 			w = &workload{svc: svc, aliases: map[string]bool{}}
-			byName[key] = w
-			order = append(order, key)
+			byKey[svc.Workload] = w
+			order = append(order, svc.Workload)
 		}
 		w.pods = append(w.pods, pod)
 		for _, label := range []string{appComponentLabel, appNameLabel} {
@@ -75,40 +72,58 @@ func discover(pods []v1.Pod) []workload {
 
 	out := make([]workload, 0, len(order))
 	for _, key := range order {
-		w := byName[key]
+		w := byKey[key]
 		sortPods(w.pods)
 		w.svc.Ports = containerPorts(w.pods[0])
 		out = append(out, *w)
 	}
-	// Workloads first, then backing services, each by name.
+	// Workloads first, then backing services, each by name and then kind.
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].svc.Backing != out[j].svc.Backing {
 			return !out[i].svc.Backing
 		}
-		return out[i].svc.Name < out[j].svc.Name
+		if out[i].svc.Name != out[j].svc.Name {
+			return out[i].svc.Name < out[j].svc.Name
+		}
+		return out[i].svc.Workload < out[j].svc.Workload
 	})
 	return out
 }
 
-// serviceOf describes the service a pod belongs to, and how to find its pods again.
+// serviceOf describes the service a pod belongs to. Its Workload is the
+// pod's identity (see identity), by which its pods are found again.
 func serviceOf(pod v1.Pod) types.Service {
-	name, kind := ownerOf(pod)
-	svc := types.Service{Kind: kind}
-	switch {
-	case pod.Labels[infraComponentLabel] != "":
-		svc.Name = pod.Labels[infraComponentLabel]
-		svc.Backing = true
-		svc.Selector = infraComponentLabel + "=" + svc.Name
-	case pod.Labels[componentLabel] != "":
-		svc.Name = pod.Labels[componentLabel]
-		svc.Selector = componentLabel + "=" + svc.Name
-	default:
-		// A pod Shipyard didn't label: find it again by its owner's name.
-		svc.Name = name
-		svc.Workload = name
-	}
-	svc.SanitizedName = svc.Name
+	name, kind, backing := identity(pod)
+	svc := types.Service{Name: name, SanitizedName: name, Kind: kind, Backing: backing}
+	svc.Workload = qualify(svc)
 	return svc
+}
+
+// identity is the service a pod belongs to: a backing service by its
+// infraComponentLabel, else the workload that owns it. It doesn't depend on
+// labels a workload's replicas may not all carry yet (during an upgrade), so
+// every replica of one workload gets the same identity.
+func identity(pod v1.Pod) (name, kind string, backing bool) {
+	name, kind = ownerOf(pod)
+	if v := pod.Labels[infraComponentLabel]; v != "" {
+		return v, kind, true
+	}
+	return name, kind, false
+}
+
+// qualify is svc's kind-qualified name: deployment/web, statefulset/db,
+// backing/aws-emulator. It names svc unambiguously.
+func qualify(svc types.Service) string {
+	if svc.Backing {
+		return BackingKind + "/" + svc.Name
+	}
+	return strings.ToLower(svc.Kind) + "/" + svc.Name
+}
+
+// identityKey is qualify for the service pod belongs to.
+func identityKey(pod v1.Pod) string {
+	svc := serviceOf(pod)
+	return svc.Workload
 }
 
 // ownerOf names the workload that owns pod and its kind. A ReplicaSet made by
@@ -126,12 +141,6 @@ func ownerOf(pod v1.Pod) (name, kind string) {
 		return ref.Name, ref.Kind
 	}
 	return pod.Name, "Pod"
-}
-
-// workloadOf is the name serviceOf gives a pod's service when Shipyard didn't label it.
-func workloadOf(pod v1.Pod) string {
-	name, _ := ownerOf(pod)
-	return name
 }
 
 // containerPorts lists the ports pod's containers declare.
@@ -185,60 +194,65 @@ func podReady(pod v1.Pod) bool {
 	return false
 }
 
-// selectPods keeps the pods of svc out of those its Selector matched.
+// selectPods keeps the pods whose identity is svc's.
 func selectPods(pods []v1.Pod, svc *types.Service) []v1.Pod {
 	var out []v1.Pod
 	for _, pod := range pods {
-		if svc.Workload != "" && (workloadOf(pod) != svc.Workload || pod.Labels[componentLabel] != "" ||
-			pod.Labels[infraComponentLabel] != "") {
-			continue
+		if identityKey(pod) == svc.Workload {
+			out = append(out, pod)
 		}
-		out = append(out, pod)
 	}
 	return out
 }
 
-// matchService finds name among ws: a workload of that name, else a backing
-// service of that name, else the one workload whose name ends in "-name" (a
-// chart's release prefix), else the one whose pods carry name as their
-// app.kubernetes.io/component or name label.
+// matchService finds name among ws.
+//
+// A qualified name (deployment/web, backing/aws-emulator) matches only that
+// service. A bare name matches the service of that name, else the one
+// workload whose name ends in "-name" (a chart's release prefix), else the
+// one whose pods carry name as their app.kubernetes.io/component or name
+// label. A bare name that fits more than one service (a Deployment and a
+// StatefulSet both called cache, or a workload named like a backing service)
+// is ambiguous: the error lists the qualified names to pass instead.
 func matchService(ws []workload, name string) (*types.Service, error) {
-	for _, backing := range []bool{false, true} {
+	if kind, bare, ok := strings.Cut(name, "/"); ok {
 		for i := range ws {
-			if ws[i].svc.Backing == backing && ws[i].svc.Name == name {
+			if strings.EqualFold(ws[i].svc.Workload, strings.ToLower(kind)+"/"+bare) {
 				return &ws[i].svc, nil
 			}
 		}
+		return nil, nil
 	}
 
-	var suffixed, labeled []*types.Service
+	var exact, suffixed, labeled []*types.Service
 	for i := range ws {
-		if !ws[i].svc.Backing && strings.HasSuffix(ws[i].svc.Name, "-"+name) {
+		switch {
+		case ws[i].svc.Name == name:
+			exact = append(exact, &ws[i].svc)
+		case !ws[i].svc.Backing && strings.HasSuffix(ws[i].svc.Name, "-"+name):
 			suffixed = append(suffixed, &ws[i].svc)
 		}
 		if ws[i].aliases[name] {
 			labeled = append(labeled, &ws[i].svc)
 		}
 	}
-	if len(suffixed) == 1 {
-		return suffixed[0], nil
-	}
-	if len(suffixed) == 0 && len(labeled) == 1 {
-		return labeled[0], nil
-	}
-	if len(suffixed) > 1 {
-		return nil, fmt.Errorf("service %q is ambiguous: it could be %s; pass the full name", name, serviceNames(suffixed))
-	}
-	if len(labeled) > 1 {
-		return nil, fmt.Errorf("service %q is ambiguous: it could be %s; pass the full name", name, serviceNames(labeled))
+	for _, found := range [][]*types.Service{exact, suffixed, labeled} {
+		switch len(found) {
+		case 0:
+			continue
+		case 1:
+			return found[0], nil
+		default:
+			return nil, fmt.Errorf("service %q is ambiguous: it could be %s; pass one of those names", name, qualifiedNames(found))
+		}
 	}
 	return nil, nil
 }
 
-func serviceNames(svcs []*types.Service) string {
+func qualifiedNames(svcs []*types.Service) string {
 	names := make([]string, len(svcs))
 	for i, s := range svcs {
-		names[i] = s.Name
+		names[i] = s.Workload
 	}
 	sort.Strings(names)
 	return strings.Join(names, ", ")
@@ -300,6 +314,17 @@ func services(attrs types.EnvironmentAttributes, ws []workload) []types.Service 
 			out = append(out, w.svc)
 		}
 	}
+	// A bare name two services share is ambiguous: show those by their
+	// qualified names, which exec, logs and port-forward take.
+	count := map[string]int{}
+	for _, svc := range out {
+		count[svc.Name]++
+	}
+	for i := range out {
+		if count[out[i].Name] > 1 && out[i].Workload != "" {
+			out[i].Name = out[i].Workload
+		}
+	}
 	return out
 }
 
@@ -329,13 +354,13 @@ func BackingHint(envID, name, localPort string) string {
 		return fmt.Sprintf("The preview Postgres database is at localhost:%s, admin user postgres:\n\n"+
 			"  psql -h localhost -p %s -U postgres\n\n"+
 			"Its password is in the database's pod; print it with:\n\n"+
-			"  shipyard exec --env %s --service %s -- cat /shipyard-db/postgres/.shipyard-admin-password",
+			"  shipyard exec --env %s --service backing/%s -- cat /shipyard-db/postgres/.shipyard-admin-password",
 			localPort, localPort, envID, name)
 	case PreviewMySQLService:
 		return fmt.Sprintf("The preview MySQL database is at 127.0.0.1:%s, admin user root:\n\n"+
 			"  mysql -h 127.0.0.1 -P %s -u root -p\n\n"+
 			"Its password is in the database's pod; print it with:\n\n"+
-			"  shipyard exec --env %s --service %s -- cat /shipyard-db/mysql/.shipyard-admin-password",
+			"  shipyard exec --env %s --service backing/%s -- cat /shipyard-db/mysql/.shipyard-admin-password",
 			localPort, localPort, envID, name)
 	}
 	return ""

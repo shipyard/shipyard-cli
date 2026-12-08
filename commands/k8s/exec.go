@@ -30,7 +30,8 @@ shipyard exec --env 123 --service web -- bash
 The service is a Compose service, a Helm chart workload (its full name, or the
 part after the release prefix, such as "web" for "myrelease-web"), or a backing
 service: aws-emulator, preview-postgres or preview-mysql. 'shipyard get services'
-lists them.`,
+lists them; services that share a name are listed by kind-qualified names, such as
+deployment/cache or backing/preview-postgres.`,
 		SilenceUsage: true,
 		PreRun: func(cmd *cobra.Command, args []string) {
 			_ = viper.BindPFlag("service", cmd.Flags().Lookup("service"))

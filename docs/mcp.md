@@ -546,8 +546,10 @@ with their URLs; `primary` marks the one on the environment's own URL.
 `get_services` lists a Helm chart app's workloads as found in its namespace
 (a Deployment `myrelease-web` is `myrelease-web`), and `get_logs`,
 `exec_service` and `port_forward` take those names, or the part after the
-release prefix (`web`) when only one workload ends that way. They need port
-forwarding enabled for the environment.
+release prefix (`web`) when only one workload ends that way. Two services
+sharing a name are listed by kind-qualified names (`deployment/cache`,
+`statefulset/cache`, `backing/preview-postgres`), which the tools take too.
+They need port forwarding enabled for the environment.
 
 An app counts as the one for a repo and branch only through its code repo, so
 a Helm app's chart or values repo can be another app's code repo. A create of

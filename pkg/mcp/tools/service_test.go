@@ -175,14 +175,28 @@ func TestServiceTool_Execute_PortForward_Command(t *testing.T) {
 	tool := NewServiceTool(mockClient, "port_forward")
 
 	result, err := tool.Execute(context.Background(),
-		[]byte(`{"environment_id":"env-123","service_name":"web; rm x","ports":["8080:80","3000:3000"]}`))
+		[]byte(`{"environment_id":"env-123","service_name":"deployment/release.web","ports":["8080:80","3000:3000 x"]}`))
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
 
-	want := "shipyard port-forward --env env-123 --service 'web; rm x' --ports 8080:80,3000:3000"
+	want := "shipyard port-forward --env env-123 --service deployment/release.web --ports '8080:80,3000:3000 x'"
 	if !strings.Contains(result, want) {
 		t.Errorf("Expected result to contain %q, got: %s", want, result)
+	}
+}
+
+// exec_service and port_forward check service_name the way get_logs does: a
+// name with shell characters never reaches a command line.
+func TestServiceTool_RejectsInvalidServiceNames(t *testing.T) {
+	mockClient := client.New(&servicesMockRequester{}, func() string { return "test-org" })
+	for _, name := range []string{"port_forward", "exec_service"} {
+		tool := NewServiceTool(mockClient, name)
+		_, err := tool.Execute(context.Background(),
+			[]byte(`{"environment_id":"env-123","service_name":"web; rm x","ports":["80"],"command":["ls"]}`))
+		if err == nil || !strings.Contains(err.Error(), "service_name") {
+			t.Errorf("%s: expected a service_name error, got %v", name, err)
+		}
 	}
 }
 
@@ -208,7 +222,7 @@ func TestServiceTool_Execute_PortForward_BackingHint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
-	for _, want := range []string{"psql -h localhost -p 5433 -U postgres", "--service preview-postgres -- cat"} {
+	for _, want := range []string{"psql -h localhost -p 5433 -U postgres", "--service backing/preview-postgres -- cat"} {
 		if !strings.Contains(result, want) {
 			t.Errorf("Expected result to contain %q, got: %s", want, result)
 		}

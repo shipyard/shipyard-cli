@@ -530,19 +530,27 @@ func (c *Service) PortForward(ports []string) error {
 
 // podForService finds svc's pods in the namespace and returns the best one to
 // connect to (see sortPods). A Compose service's pods carry its sanitized name
-// as their component label; a service found in the namespace says how to find
-// its pods (Selector and Workload).
+// as their component label. A service found in the namespace gets its pods
+// listed again and kept by the identity discovery gave them (svc.Workload),
+// so no label only some replicas carry narrows the choice.
 func (c *Service) podForService(ctx context.Context, svc *types.Service) (v1.Pod, error) {
-	selector := svc.Selector
-	if selector == "" && svc.Workload == "" {
+	var selector string
+	switch {
+	case svc.Workload == "":
 		selector = "component=" + svc.SanitizedName
+	case svc.Backing:
+		// A backing service's identity is this label, so it narrows nothing away.
+		selector = infraComponentLabel + "=" + svc.Name
 	}
 	pods, err := c.clientSet.CoreV1().Pods(c.namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
 	if err != nil {
 		return v1.Pod{}, err
 	}
 
-	items := selectPods(pods.Items, svc)
+	items := pods.Items
+	if svc.Workload != "" {
+		items = selectPods(items, svc)
+	}
 	if len(items) == 0 {
 		return v1.Pod{}, fmt.Errorf("no pod found for service %s", svc.Name)
 	}

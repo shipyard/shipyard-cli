@@ -199,8 +199,8 @@ func (t *ServiceTool) executeExecService(ctx context.Context, params json.RawMes
 		return "", errors.ValidationError("exec_service", "environment_id", err.Error())
 	}
 
-	if toolParams.ServiceName == "" {
-		return "", errors.ValidationError("exec_service", "service_name", "service_name is required. Example: 'web', 'api', 'database'")
+	if err := validation.ValidateServiceName(toolParams.ServiceName); err != nil {
+		return "", errors.ValidationError("exec_service", "service_name", err.Error())
 	}
 
 	if len(toolParams.Command) == 0 {
@@ -308,8 +308,8 @@ func (t *ServiceTool) executePortForward(params json.RawMessage) (string, error)
 		return "", errors.ValidationError("port_forward", "environment_id", err.Error())
 	}
 
-	if toolParams.ServiceName == "" {
-		return "", errors.ValidationError("port_forward", "service_name", "service_name is required. Example: 'web', 'api', 'database'")
+	if err := validation.ValidateServiceName(toolParams.ServiceName); err != nil {
+		return "", errors.ValidationError("port_forward", "service_name", err.Error())
 	}
 
 	if len(toolParams.Ports) == 0 {

@@ -14,11 +14,10 @@ type Service struct {
 	Kind string `json:"kind,omitempty"`
 	// Backing marks a backing service Shipyard runs for the app.
 	Backing bool `json:"backing,omitempty"`
-	// Selector is the label selector for the service's pods. Empty with an
-	// empty Workload means a Compose service, found by its component label.
-	Selector string `json:"-"`
-	// Workload, when set, keeps only the pods (of those Selector matches)
-	// whose owning workload has this name.
+	// Workload is the service's kind-qualified name, such as
+	// deployment/web or backing/aws-emulator: its pods are those whose
+	// owning workload (or backing service) it names. Empty for a Compose
+	// service, whose pods carry its sanitized name as their component label.
 	Workload string `json:"-"`
 }
 
