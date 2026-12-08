@@ -486,9 +486,7 @@ func TestServiceTool_PortForward_RejectsInvalidPorts(t *testing.T) {
 		`["5433$(touch /tmp/pwn):5432"]`,
 		`["5432; rm -rf ~"]`,
 		`["80","8080:80 x"]`,
-		`["0:5432"]`,
 		`["70000"]`,
-		`[":5432"]`,
 		`["5432:"]`,
 		`["1:2:3"]`,
 	} {

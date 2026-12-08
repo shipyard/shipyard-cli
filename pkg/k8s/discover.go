@@ -134,13 +134,22 @@ func ownerOf(pod v1.Pod) (name, kind string) {
 			continue
 		}
 		if ref.Kind == "ReplicaSet" {
-			if hash := pod.Labels[podTemplateHashLabel]; hash != "" && strings.HasSuffix(ref.Name, "-"+hash) {
+			if hash := pod.Labels[podTemplateHashLabel]; generatedHash(hash) && strings.HasSuffix(ref.Name, "-"+hash) {
 				return strings.TrimSuffix(ref.Name, "-"+hash), "Deployment"
 			}
 		}
 		return ref.Name, ref.Kind
 	}
 	return pod.Name, "Pod"
+}
+
+// generatedHash reports whether hash looks like the pod-template-hash a
+// Deployment gives its ReplicaSets: Kubernetes writes it in the safe-encoding
+// alphabet (no vowels, no 0, 1 or 3), so a hand-made ReplicaSet such as
+// api-blue (hash "blue") is not taken for Deployment api's.
+func generatedHash(hash string) bool {
+	return hash != "" && len(hash) <= 10 &&
+		strings.Trim(hash, "bcdfghjklmnpqrstvwxz2456789") == ""
 }
 
 // containerPorts lists the ports pod's containers declare.
@@ -398,7 +407,8 @@ func ValidatePorts(specs []string) error {
 		if _, err := parsePort(remote); err != nil {
 			return fmt.Errorf("invalid port %q: pass [local:]remote, each a number from 1 to 65535, for example 8080:80", spec)
 		}
-		if hasLocal {
+		// An empty or 0 local port lets client-go pick a free one.
+		if hasLocal && local != "" && local != "0" {
 			if _, err := parsePort(local); err != nil {
 				return fmt.Errorf("invalid port %q: pass [local:]remote, each a number from 1 to 65535, for example 8080:80", spec)
 			}

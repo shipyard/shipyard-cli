@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -91,16 +92,16 @@ func fakeService(pods ...*v1.Pod) *Service {
 // services and a Terraform runner pod.
 func helmEnv() *Service {
 	return fakeService(
-		newPod("myrel-web-5d4f-abcde", deployment("myrel-web", "5d4f"), label(shipyardComponent, "myrel-web"),
+		newPod("myrel-web-5d4f-abcde", deployment("myrel-web", "5d4fb"), label(shipyardComponent, "myrel-web"),
 			label(appComponentLabel, "frontend"), ports(8080)),
-		newPod("myrel-web-5d4f-old", deployment("myrel-web", "5d4f"), label(shipyardComponent, "myrel-web"),
+		newPod("myrel-web-5d4f-old", deployment("myrel-web", "5d4fb"), label(shipyardComponent, "myrel-web"),
 			phase(v1.PodRunning, false), ports(8080)),
 		newPod("myrel-postgresql-0", owner("StatefulSet", "myrel-postgresql"), label(shipyardComponent, "myrel-postgresql"),
 			label(appNameLabel, "postgresql"), ports(5432)),
-		newPod("myrel-worker-7c9b-xyz12", deployment("myrel-worker", "7c9b"), ports(9000)),
-		newPod("aws-emulator-6f-aaaaa", deployment(AWSEmulatorService, "6f"), label(infraComponentLabel, AWSEmulatorService),
+		newPod("myrel-worker-7c9b-xyz12", deployment("myrel-worker", "7c9b4"), ports(9000)),
+		newPod("aws-emulator-6f-aaaaa", deployment(AWSEmulatorService, "6fd47"), label(infraComponentLabel, AWSEmulatorService),
 			ports(4566)),
-		newPod("preview-postgres-8a-bbbbb", deployment(PreviewPostgresService, "8a"),
+		newPod("preview-postgres-8a-bbbbb", deployment(PreviewPostgresService, "8bc5f"),
 			label(infraComponentLabel, PreviewPostgresService), ports(5432)),
 		newPod("terraform-runner-abc", owner("Job", "terraform-runner-1"), label(infraComponentLabel, terraformRunner),
 			phase(v1.PodSucceeded, false)),
@@ -207,7 +208,7 @@ func TestComposeEnvironmentWithBackingServices(t *testing.T) {
 		Services:   []types.Service{{Name: "web", SanitizedName: "web", Ports: []string{"80"}}},
 	}
 	s := fakeService(
-		newPod("web-1", deployment("web", "1a"), label("component", "web"), label(shipyardComponent, "web")),
+		newPod("web-1", deployment("web", "7c9b4"), label("component", "web"), label(shipyardComponent, "web")),
 		newPod("mysql-1", deployment(PreviewMySQLService, "2b"), label(infraComponentLabel, PreviewMySQLService), ports(3306)),
 	)
 	ws, err := s.discover(context.Background())
@@ -301,7 +302,7 @@ func TestPortForwardHint(t *testing.T) {
 // shows them qualified.
 func TestSameNameDifferentKinds(t *testing.T) {
 	s := fakeService(
-		newPod("cache-6c-aaaaa", deployment("cache", "6c"), ports(6379)),
+		newPod("cache-6c-aaaaa", deployment("cache", "6c8d5"), ports(6379)),
 		newPod("cache-0", owner("StatefulSet", "cache"), ports(6380)),
 		newPod("web-1", owner("StatefulSet", "web")),
 	)
@@ -348,7 +349,7 @@ func TestSameNameDifferentKinds(t *testing.T) {
 func TestWorkloadNamedLikeBackingService(t *testing.T) {
 	s := fakeService(
 		newPod("preview-postgres-0", owner("StatefulSet", PreviewPostgresService)),
-		newPod("preview-postgres-8a-bbbbb", deployment(PreviewPostgresService, "8a"),
+		newPod("preview-postgres-8a-bbbbb", deployment(PreviewPostgresService, "8bc5f"),
 			label(infraComponentLabel, PreviewPostgresService)),
 	)
 	_, err := s.find(context.Background(), helmAttrs, PreviewPostgresService)
@@ -374,8 +375,8 @@ func TestWorkloadNamedLikeBackingService(t *testing.T) {
 // crash-looping: the healthy unlabeled replica of the same Deployment wins.
 func TestMixedLabelsDuringUpgradePreferHealthyReplica(t *testing.T) {
 	s := fakeService(
-		newPod("api-new1-crash", deployment("api", "new1"), label(shipyardComponent, "api"), phase(v1.PodRunning, false)),
-		newPod("api-old1-ok", deployment("api", "old1"), ports(8080)),
+		newPod("api-new1-crash", deployment("api", "bd7f9"), label(shipyardComponent, "api"), phase(v1.PodRunning, false)),
+		newPod("api-old1-ok", deployment("api", "5f6d8"), ports(8080)),
 	)
 	ws, err := s.discover(context.Background())
 	if err != nil {
@@ -401,13 +402,13 @@ func TestMixedLabelsDuringUpgradePreferHealthyReplica(t *testing.T) {
 }
 
 func TestValidatePorts(t *testing.T) {
-	for _, ok := range [][]string{{"80"}, {"8080:80"}, {"1:65535", "5432"}} {
+	for _, ok := range [][]string{{"80"}, {"8080:80"}, {"1:65535", "5432"}, {":5432"}, {"0:5432"}} {
 		if err := ValidatePorts(ok); err != nil {
 			t.Errorf("%v: %v", ok, err)
 		}
 	}
 	for _, bad := range [][]string{
-		nil, {""}, {"5433$(touch /tmp/pwn):5432"}, {"0"}, {"65536"}, {"123456"}, {":80"}, {"80:"},
+		nil, {""}, {"5433$(touch /tmp/pwn):5432"}, {"0"}, {"65536"}, {"123456"}, {"80:"}, {":0"},
 		{"1:2:3"}, {"-1"}, {"+80"}, {" 80"}, {"80", "x"},
 	} {
 		if err := ValidatePorts(bad); err == nil {
@@ -440,7 +441,7 @@ func TestHelmEnvironmentIgnoresCoreList(t *testing.T) {
 		SourceType: types.SourceHelm,
 		Services:   []types.Service{{Name: "web", SanitizedName: "web"}},
 	}
-	s := fakeService(newPod("rel-web-1a-aaaaa", deployment("rel-web", "1a")))
+	s := fakeService(newPod("rel-web-1a-aaaaa", deployment("rel-web", "7c9b4")))
 	svc, err := s.find(context.Background(), attrs, "web")
 	if err != nil {
 		t.Fatal(err)
@@ -450,5 +451,27 @@ func TestHelmEnvironmentIgnoresCoreList(t *testing.T) {
 	}
 	if err := s.use(context.Background(), svc); err != nil || s.pod != "rel-web-1a-aaaaa" {
 		t.Errorf("pod = %q, %v", s.pod, err)
+	}
+}
+
+// A hand-made ReplicaSet whose name happens to end in its pods'
+// pod-template-hash isn't taken for a Deployment's: Kubernetes writes that
+// hash without vowels, so "blue" can't be one.
+func TestStandaloneReplicaSetIsNotADeployment(t *testing.T) {
+	s := fakeService(
+		newPod("api-6d9f8-aaaaa", deployment("api", "6d9f8"), ports(8080)),
+		newPod("api-blue-bbbbb", owner("ReplicaSet", "api-blue"), label(podTemplateHashLabel, "blue"), ports(8080)),
+	)
+	ws, err := s.discover(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, svc := range services(helmAttrs, ws) {
+		got = append(got, svc.Kind+"/"+svc.Name)
+	}
+	sort.Strings(got)
+	if want := []string{"Deployment/api", "ReplicaSet/api-blue"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

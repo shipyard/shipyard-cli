@@ -55,6 +55,15 @@ func ValidateServiceName(name string) error {
 			name, maxServiceNameLength, len(name))
 	}
 
+	object := name
+	if _, after, qualified := strings.Cut(name, "/"); qualified {
+		object = after
+	}
+	if len(object) > maxObjectNameLength {
+		return fmt.Errorf("service_name '%s' too long: the name after any kind may have at most %d characters",
+			name, maxObjectNameLength)
+	}
+
 	if !validServiceName.MatchString(name) || strings.Contains(name, "..") {
 		return fmt.Errorf("service_name '%s' contains invalid characters. Use a service name of letters, digits, "+
 			"hyphens (-), underscores (_) and dots (.), optionally qualified by its kind, as get_services "+
@@ -65,8 +74,12 @@ func ValidateServiceName(name string) error {
 	return nil
 }
 
-// maxServiceNameLength fits a Kubernetes object name (253) and its kind qualifier.
-const maxServiceNameLength = 270
+// maxServiceNameLength fits a Kubernetes object name (253) and a kind
+// qualifier of up to 63 characters and its slash.
+const (
+	maxObjectNameLength  = 253
+	maxServiceNameLength = 63 + 1 + maxObjectNameLength
+)
 
 // validServiceName is a Compose service name or a Kubernetes object name, with
 // at most one kind qualifier: a Helm chart's workloads and the backing
