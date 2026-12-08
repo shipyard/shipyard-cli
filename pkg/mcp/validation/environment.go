@@ -58,7 +58,7 @@ func ValidateServiceName(name string) error {
 	if !validServiceName.MatchString(name) || strings.Contains(name, "..") {
 		return fmt.Errorf("service_name '%s' contains invalid characters. Use a service name of letters, digits, "+
 			"hyphens (-), underscores (_) and dots (.), optionally qualified by its kind, as get_services "+
-			"lists it: deployment/, statefulset/, job/, daemonset/, pod/ or backing/ (for example "+
+			"lists it, such as deployment/, statefulset/ or backing/ (for example "+
 			"'web', 'release.api' or 'backing/preview-postgres')", name)
 	}
 
@@ -70,9 +70,12 @@ const maxServiceNameLength = 270
 
 // validServiceName is a Compose service name or a Kubernetes object name, with
 // at most one kind qualifier: a Helm chart's workloads and the backing
-// services are named so when a bare name is ambiguous.
+// services are named so when a bare name is ambiguous. The qualifier is any
+// lowercase kind (deployment, statefulset, replicaset, backing, ...), since
+// discovery names a pod by whatever kind owns it; a kind nothing has matches
+// no service.
 var validServiceName = regexp.MustCompile(
-	`^((deployment|statefulset|job|daemonset|pod|backing)/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
+	`^([a-z][a-z0-9]{0,62}/)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 
 // ValidateRepoName validates repository name format
 func ValidateRepoName(name string) error {

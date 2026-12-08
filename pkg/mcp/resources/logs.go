@@ -29,7 +29,7 @@ func NewLogsResource(client client.Client) *LogsResource {
 		// The service may carry a kind qualifier, as a path segment
 		// (logs://env/deployment/cache) or escaped (deployment%2Fcache).
 		uriPattern: regexp.MustCompile(
-			`^logs://([^/?]+)/((?:(?:deployment|statefulset|job|daemonset|pod|backing)/)?[^/?]+)(?:\?(.+))?$`),
+			`^logs://([^/?]+)/((?:[a-z][a-z0-9]{0,62}/)?[^/?]+)(?:\?(.+))?$`),
 	}
 }
 

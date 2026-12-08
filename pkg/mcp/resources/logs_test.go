@@ -86,7 +86,7 @@ func TestLogsResource_GetContent_InvalidURI(t *testing.T) {
 		"logs://env-123",
 		"logs:///service",
 		"http://env-123/service",
-		"logs://env-123/service/extra",
+		"logs://env-123/deployment/service/extra",
 	}
 
 	for _, uri := range invalidURIs {
@@ -149,7 +149,7 @@ func TestLogsResource_IsAvailable_InvalidURI(t *testing.T) {
 		"logs://env-123",
 		"logs:///service",
 		"http://env-123/service",
-		"logs://env-123/service/extra",
+		"logs://env-123/deployment/service/extra",
 	}
 
 	for _, uri := range invalidURIs {
@@ -310,7 +310,7 @@ func TestLogsResource_URIPatternMatching(t *testing.T) {
 		"logs://env",
 		"logs:///service",
 		"http://env/service",
-		"logs://env/service/extra",
+		"logs://env/deployment/service/extra",
 	}
 
 	for _, uri := range invalidURIs {
@@ -333,6 +333,7 @@ func TestLogsResource_ParseURI_QualifiedNames(t *testing.T) {
 		"logs://env-123/deployment/cache":            "deployment/cache",
 		"logs://env-123/deployment%2Fcache":          "deployment/cache",
 		"logs://env-123/backing/preview-postgres":    "backing/preview-postgres",
+		"logs://env-123/replicaset/cache":            "replicaset/cache",
 		"logs://env-123/statefulset%2Fcache?tail=10": "statefulset/cache",
 	} {
 		env, svc, _, err := resource.parseURI(uri)
@@ -346,7 +347,7 @@ func TestLogsResource_ParseURI_QualifiedNames(t *testing.T) {
 
 	for _, uri := range []string{
 		"logs://env-123/web%3Brm",
-		"logs://env-123/unknown/cache",
+		"logs://env-123/Deployment/cache",
 		"logs://env-123/deployment/backing/cache",
 		"logs://env-123/..%2Fetc",
 		"logs://env-123/web%2",
