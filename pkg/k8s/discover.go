@@ -1,0 +1,348 @@
+package k8s
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	v1 "k8s.io/api/core/v1"
+
+	"github.com/shipyard/shipyard-cli/pkg/types"
+)
+
+// Labels Shipyard and Kubernetes put on an environment's pods.
+const (
+	// componentLabel names the workload a pod belongs to. Shipyard sets it on
+	// every pod of a Helm chart environment (and on newer Compose pods).
+	componentLabel = "shipyard.build/component"
+	// infraComponentLabel names a backing service's part: the AWS emulator,
+	// a preview database, or the Terraform runner.
+	infraComponentLabel = "shipyard.build/infra-component"
+	// terraformRunner is the Terraform runner's infraComponentLabel value. Its
+	// Job pods are short-lived, so they are never listed as a service.
+	terraformRunner = "terraform-runner"
+	// podTemplateHashLabel is the suffix a Deployment adds to its ReplicaSets' names.
+	podTemplateHashLabel = "pod-template-hash"
+
+	appComponentLabel = "app.kubernetes.io/component"
+	appNameLabel      = "app.kubernetes.io/name"
+)
+
+// Backing service names, the same in every environment namespace.
+const (
+	AWSEmulatorService     = "aws-emulator"
+	PreviewPostgresService = "preview-postgres"
+	PreviewMySQLService    = "preview-mysql"
+)
+
+// workload is a set of pods that make up one service found in the namespace.
+type workload struct {
+	svc types.Service
+	// aliases are the app.kubernetes.io/component and name labels of its pods.
+	aliases map[string]bool
+	pods    []v1.Pod
+}
+
+// discover groups an environment's pods into services: one per workload (the
+// Deployment, StatefulSet, Job or DaemonSet that owns them, or the bare pod),
+// and one per backing service. The Terraform runner is left out.
+func discover(pods []v1.Pod) []workload {
+	byName := map[string]*workload{}
+	var order []string
+	for _, pod := range pods {
+		if pod.Labels[infraComponentLabel] == terraformRunner {
+			continue
+		}
+		svc := serviceOf(pod)
+		key := svc.Name
+		if svc.Backing {
+			key = "backing/" + key
+		}
+		w, ok := byName[key]
+		if !ok {
+			w = &workload{svc: svc, aliases: map[string]bool{}}
+			byName[key] = w
+			order = append(order, key)
+		}
+		w.pods = append(w.pods, pod)
+		for _, label := range []string{appComponentLabel, appNameLabel} {
+			if v := pod.Labels[label]; v != "" {
+				w.aliases[v] = true
+			}
+		}
+	}
+
+	out := make([]workload, 0, len(order))
+	for _, key := range order {
+		w := byName[key]
+		sortPods(w.pods)
+		w.svc.Ports = containerPorts(w.pods[0])
+		out = append(out, *w)
+	}
+	// Workloads first, then backing services, each by name.
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].svc.Backing != out[j].svc.Backing {
+			return !out[i].svc.Backing
+		}
+		return out[i].svc.Name < out[j].svc.Name
+	})
+	return out
+}
+
+// serviceOf describes the service a pod belongs to, and how to find its pods again.
+func serviceOf(pod v1.Pod) types.Service {
+	name, kind := ownerOf(pod)
+	svc := types.Service{Kind: kind}
+	switch {
+	case pod.Labels[infraComponentLabel] != "":
+		svc.Name = pod.Labels[infraComponentLabel]
+		svc.Backing = true
+		svc.Selector = infraComponentLabel + "=" + svc.Name
+	case pod.Labels[componentLabel] != "":
+		svc.Name = pod.Labels[componentLabel]
+		svc.Selector = componentLabel + "=" + svc.Name
+	default:
+		// A pod Shipyard didn't label: find it again by its owner's name.
+		svc.Name = name
+		svc.Workload = name
+	}
+	svc.SanitizedName = svc.Name
+	return svc
+}
+
+// ownerOf names the workload that owns pod and its kind. A ReplicaSet made by
+// a Deployment is named for the Deployment; a pod with no owner is its own.
+func ownerOf(pod v1.Pod) (name, kind string) {
+	for _, ref := range pod.OwnerReferences {
+		if ref.Controller == nil || !*ref.Controller {
+			continue
+		}
+		if ref.Kind == "ReplicaSet" {
+			if hash := pod.Labels[podTemplateHashLabel]; hash != "" && strings.HasSuffix(ref.Name, "-"+hash) {
+				return strings.TrimSuffix(ref.Name, "-"+hash), "Deployment"
+			}
+		}
+		return ref.Name, ref.Kind
+	}
+	return pod.Name, "Pod"
+}
+
+// workloadOf is the name serviceOf gives a pod's service when Shipyard didn't label it.
+func workloadOf(pod v1.Pod) string {
+	name, _ := ownerOf(pod)
+	return name
+}
+
+// containerPorts lists the ports pod's containers declare.
+func containerPorts(pod v1.Pod) []string {
+	var ports []string
+	seen := map[int32]bool{}
+	for _, c := range pod.Spec.Containers {
+		for _, p := range c.Ports {
+			if !seen[p.ContainerPort] {
+				seen[p.ContainerPort] = true
+				ports = append(ports, strconv.Itoa(int(p.ContainerPort)))
+			}
+		}
+	}
+	return ports
+}
+
+// sortPods puts the pod best to connect to first: a ready running pod, then a
+// running one, then a pending one, then the rest (a finished Job's pod still
+// has logs). Pods being deleted go after the others of their rank.
+func sortPods(pods []v1.Pod) {
+	sort.SliceStable(pods, func(i, j int) bool {
+		ri, rj := podRank(pods[i]), podRank(pods[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return pods[i].DeletionTimestamp == nil && pods[j].DeletionTimestamp != nil
+	})
+}
+
+func podRank(pod v1.Pod) int {
+	switch pod.Status.Phase {
+	case v1.PodRunning:
+		if podReady(pod) {
+			return 0
+		}
+		return 1
+	case v1.PodPending:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func podReady(pod v1.Pod) bool {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == v1.PodReady {
+			return c.Status == v1.ConditionTrue
+		}
+	}
+	return false
+}
+
+// selectPods keeps the pods of svc out of those its Selector matched.
+func selectPods(pods []v1.Pod, svc *types.Service) []v1.Pod {
+	var out []v1.Pod
+	for _, pod := range pods {
+		if svc.Workload != "" && (workloadOf(pod) != svc.Workload || pod.Labels[componentLabel] != "" ||
+			pod.Labels[infraComponentLabel] != "") {
+			continue
+		}
+		out = append(out, pod)
+	}
+	return out
+}
+
+// matchService finds name among ws: a workload of that name, else a backing
+// service of that name, else the one workload whose name ends in "-name" (a
+// chart's release prefix), else the one whose pods carry name as their
+// app.kubernetes.io/component or name label.
+func matchService(ws []workload, name string) (*types.Service, error) {
+	for _, backing := range []bool{false, true} {
+		for i := range ws {
+			if ws[i].svc.Backing == backing && ws[i].svc.Name == name {
+				return &ws[i].svc, nil
+			}
+		}
+	}
+
+	var suffixed, labeled []*types.Service
+	for i := range ws {
+		if !ws[i].svc.Backing && strings.HasSuffix(ws[i].svc.Name, "-"+name) {
+			suffixed = append(suffixed, &ws[i].svc)
+		}
+		if ws[i].aliases[name] {
+			labeled = append(labeled, &ws[i].svc)
+		}
+	}
+	if len(suffixed) == 1 {
+		return suffixed[0], nil
+	}
+	if len(suffixed) == 0 && len(labeled) == 1 {
+		return labeled[0], nil
+	}
+	if len(suffixed) > 1 {
+		return nil, fmt.Errorf("service %q is ambiguous: it could be %s; pass the full name", name, serviceNames(suffixed))
+	}
+	if len(labeled) > 1 {
+		return nil, fmt.Errorf("service %q is ambiguous: it could be %s; pass the full name", name, serviceNames(labeled))
+	}
+	return nil, nil
+}
+
+func serviceNames(svcs []*types.Service) string {
+	names := make([]string, len(svcs))
+	for i, s := range svcs {
+		names[i] = s.Name
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
+// resolve finds name, which core doesn't list, among the workloads ws found in
+// the namespace. A Compose app's other pods are its services, which core
+// lists, so there only the backing services are candidates.
+func resolve(attrs types.EnvironmentAttributes, ws []workload, name string) (*types.Service, error) {
+	if !isHelm(attrs) {
+		var backing []workload
+		for _, w := range ws {
+			if w.svc.Backing {
+				backing = append(backing, w)
+			}
+		}
+		ws = backing
+	}
+	svc, err := matchService(ws, name)
+	if err != nil {
+		return nil, err
+	}
+	if svc == nil {
+		return nil, notFound(name, services(attrs, ws))
+	}
+	return svc, nil
+}
+
+// notFound says name isn't a service, and which services there are.
+func notFound(name string, svcs []types.Service) error {
+	if len(svcs) == 0 {
+		return fmt.Errorf("service %q is not found: the environment has no running services, check that it's running", name)
+	}
+	names := make([]string, len(svcs))
+	for i := range svcs {
+		names[i] = svcs[i].Name
+	}
+	return fmt.Errorf("service %q is not found; the environment's services are: %s", name, strings.Join(names, ", "))
+}
+
+// isHelm reports whether attrs are a Helm chart app's, whose services core
+// doesn't list. An older Shipyard sends no source type: an empty list there
+// means the same.
+func isHelm(attrs types.EnvironmentAttributes) bool {
+	return attrs.SourceType == types.SourceHelm || (attrs.SourceType == "" && len(attrs.Services) == 0)
+}
+
+// services is what get services shows: for a Helm chart app, the workloads
+// found in the namespace; for a Compose app, core's list. Backing services are
+// added to both.
+func services(attrs types.EnvironmentAttributes, ws []workload) []types.Service {
+	helm := isHelm(attrs)
+	var out []types.Service
+	if !helm {
+		out = append(out, attrs.Services...)
+	}
+	for _, w := range ws {
+		if helm || w.svc.Backing {
+			out = append(out, w.svc)
+		}
+	}
+	return out
+}
+
+// PortForwardHint says how to reach a backing service through a port-forward
+// to localPort, or returns "" for any other service. It never holds a secret:
+// a database's admin password stays in its pod, and the emulator's keys are
+// the fixed dummy ones it accepts.
+func PortForwardHint(envID string, svc *types.Service, localPort string) string {
+	if svc == nil || !svc.Backing {
+		return ""
+	}
+	return BackingHint(envID, svc.Name, localPort)
+}
+
+// BackingHint is PortForwardHint for a service known only by name.
+func BackingHint(envID, name, localPort string) string {
+	if localPort == "" {
+		localPort = "<local port>"
+	}
+	switch name {
+	case AWSEmulatorService:
+		return fmt.Sprintf("The AWS emulator is at http://localhost:%s. Use the dummy credentials it accepts:\n\n"+
+			"  export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1\n"+
+			"  aws --endpoint-url http://localhost:%s s3 ls\n\n"+
+			"The region is us-east-1 unless the app's backingServices.aws.region sets another.", localPort, localPort)
+	case PreviewPostgresService:
+		return fmt.Sprintf("The preview Postgres database is at localhost:%s, admin user postgres:\n\n"+
+			"  psql -h localhost -p %s -U postgres\n\n"+
+			"Its password is in the database's pod; print it with:\n\n"+
+			"  shipyard exec --env %s --service %s -- cat /shipyard-db/postgres/.shipyard-admin-password",
+			localPort, localPort, envID, name)
+	case PreviewMySQLService:
+		return fmt.Sprintf("The preview MySQL database is at 127.0.0.1:%s, admin user root:\n\n"+
+			"  mysql -h 127.0.0.1 -P %s -u root -p\n\n"+
+			"Its password is in the database's pod; print it with:\n\n"+
+			"  shipyard exec --env %s --service %s -- cat /shipyard-db/mysql/.shipyard-admin-password",
+			localPort, localPort, envID, name)
+	}
+	return ""
+}
+
+// LocalPort is the local side of a port-forward spec such as "8080:80" or "80".
+func LocalPort(spec string) string {
+	local, _, _ := strings.Cut(spec, ":")
+	return local
+}

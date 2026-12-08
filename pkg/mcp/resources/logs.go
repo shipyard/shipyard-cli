@@ -96,12 +96,9 @@ func (r *LogsResource) IsAvailable(ctx context.Context, uri string) bool {
 		return false
 	}
 
-	environmentID := matches[1]
-	serviceName := matches[2]
-
-	// Check if the service exists
-	_, err := r.client.FindService(serviceName, environmentID)
-	return err == nil
+	// Only the URI's shape: reading it finds the service, and says why when it
+	// can't. Finding it here would fetch the environment's kubeconfig twice.
+	return matches[1] != "" && matches[2] != ""
 }
 
 // GetResourceTemplate returns the template definition for listing resources

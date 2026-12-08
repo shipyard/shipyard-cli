@@ -8,6 +8,7 @@ import (
 
 	"github.com/shipyard/shipyard-cli/constants"
 	"github.com/shipyard/shipyard-cli/pkg/client"
+	"github.com/shipyard/shipyard-cli/pkg/display"
 	"github.com/shipyard/shipyard-cli/pkg/k8s"
 )
 
@@ -21,7 +22,13 @@ func NewPortForwardCmd(c client.Client) *cobra.Command {
   shipyard get services --env 12345
 
   # port-forward "web" service's port 80:
-  shipyard port-forward --env 12345 --service web --ports 80:80`,
+  shipyard port-forward --env 12345 --service web --ports 80:80
+
+  # port-forward the AWS emulator backing service (its container port is in get services):
+  shipyard port-forward --env 12345 --service aws-emulator --ports 4566:4566
+
+  # port-forward the preview Postgres database:
+  shipyard port-forward --env 12345 --service preview-postgres --ports 5433:5432`,
 		SilenceUsage: true,
 		PreRun: func(cmd *cobra.Command, args []string) {
 			_ = viper.BindPFlag("ports", cmd.Flags().Lookup("ports"))
@@ -50,14 +57,17 @@ func handlePortForwardCmd(c client.Client) error {
 	serviceName := viper.GetString("service")
 	ports := viper.GetStringSlice("ports")
 
-	s, err := c.FindService(serviceName, id)
+	k, svc, err := k8s.Open(c, id, serviceName)
 	if err != nil {
 		return err
 	}
 
-	k, err := k8s.New(c, id, s)
-	if err != nil {
-		return err
+	// A backing service gets told how to connect: which client, which
+	// credentials. The hint holds no secret.
+	if len(ports) > 0 {
+		if hint := k8s.PortForwardHint(id, svc, k8s.LocalPort(ports[0])); hint != "" {
+			display.Println(hint)
+		}
 	}
 
 	stop := k8s.StartActivityHeartbeat(context.Background(), c, id, k8s.ActivitySourcePortForward, k8s.ActivityHeartbeatInterval)

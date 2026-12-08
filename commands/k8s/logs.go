@@ -24,7 +24,10 @@ func NewLogsCmd(c client.Client) *cobra.Command {
   shipyard logs --env 12345 --service flask-backend --follow
 
   # Get last 100 lines of logs for the flask-backend service:
-  shipyard logs --env 12345 --service flask-backend --tail 100`,
+  shipyard logs --env 12345 --service flask-backend --tail 100
+
+  # Get logs for the AWS emulator backing service:
+  shipyard logs --env 12345 --service aws-emulator`,
 		SilenceUsage: true,
 		PreRun: func(cmd *cobra.Command, args []string) {
 			_ = viper.BindPFlag("service", cmd.Flags().Lookup("service"))
@@ -53,12 +56,7 @@ func handleLogsCmd(c client.Client) error {
 	serviceName := viper.GetString("service")
 	id := viper.GetString("env")
 
-	svc, err := c.FindService(serviceName, id)
-	if err != nil {
-		return err
-	}
-
-	k, err := k8s.New(c, id, svc)
+	k, _, err := k8s.Open(c, id, serviceName)
 	if err != nil {
 		return err
 	}

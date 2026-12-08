@@ -2,6 +2,7 @@ package logs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -86,16 +87,15 @@ func (s *LogsManager) GetLogs(ctx context.Context, req GetLogsRequest) (*LogsRes
 		req.PageSize = 20 // default
 	}
 
-	// Find the service
-	svc, err := s.client.FindService(req.ServiceName, req.EnvironmentID)
+	// Find the service (a Compose service, a Helm chart workload or a backing
+	// service) and connect to its pod
+	k8sService, _, err := k8s.Open(s.client, req.EnvironmentID, req.ServiceName)
 	if err != nil {
+		var connErr *k8s.ConnectError
+		if errors.As(err, &connErr) {
+			return nil, fmt.Errorf("failed to create k8s connection: %w", err)
+		}
 		return nil, fmt.Errorf("failed to find service %s: %w", req.ServiceName, err)
-	}
-
-	// Create k8s service for log access
-	k8sService, err := k8s.New(s.client, req.EnvironmentID, svc)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create k8s connection: %w", err)
 	}
 
 	var state *k8s.ContainerState

@@ -20,8 +20,12 @@ import (
 // serviceToolDefinitions maps service tool names to their definitions
 var serviceToolDefinitions = map[string]ToolDefinition{
 	"get_services": {
-		Name:        "get_services",
-		Description: "List the enabled services in an environment. A Compose service that is not listed is disabled for this environment, so other services can't reach it",
+		Name: "get_services",
+		Description: "List the services in an environment: a Compose app's enabled services, or a Helm chart app's " +
+			"workloads (Deployments, StatefulSets, Jobs), plus the backing services Shipyard runs for either (aws-emulator, " +
+			"preview-postgres, preview-mysql), marked backing: true. Each has the container ports its pods declare. " +
+			"exec_service, get_logs and port_forward take any of these names. A Compose service that is not listed is " +
+			"disabled for this environment, so other services can't reach it",
 		InputSchema: schemas.EnvironmentIDSchema(),
 	},
 	"exec_service": {
@@ -30,8 +34,9 @@ var serviceToolDefinitions = map[string]ToolDefinition{
 		InputSchema: schemas.ServiceExecSchema(),
 	},
 	"port_forward": {
-		Name:        "port_forward",
-		Description: "Port forward services to local machine",
+		Name: "port_forward",
+		Description: "Port forward a service, a Helm chart workload or a backing service (aws-emulator, preview-postgres, " +
+			"preview-mysql) to the local machine. Returns the CLI command to run, and for a backing service how to connect",
 		InputSchema: schemas.ServicePortForwardSchema(),
 	},
 }
@@ -60,7 +65,11 @@ type ServiceTool struct {
 
 	// newExecutor resolves the service to a pod and returns something that can
 	// run a command in it. Swapped in tests.
-	newExecutor func(c client.Client, envID string, svc *types.Service) (podExecutor, error)
+	newExecutor func(c client.Client, envID, serviceName string) (podExecutor, error)
+
+	// listServices lists an environment's services, those found in its
+	// namespace included. Swapped in tests.
+	listServices func(c client.Client, envID string) ([]types.Service, error)
 }
 
 // NewServiceTool creates a new service tool. Exec stays disabled: use
@@ -78,9 +87,14 @@ func NewServiceToolWithExec(apiClient client.Client, name string, allowExec bool
 		client:    apiClient,
 		name:      name,
 		allowExec: allowExec,
-		newExecutor: func(c client.Client, envID string, svc *types.Service) (podExecutor, error) {
-			return k8s.New(c, envID, svc)
+		newExecutor: func(c client.Client, envID, serviceName string) (podExecutor, error) {
+			s, _, err := k8s.Open(c, envID, serviceName)
+			if err != nil {
+				return nil, err
+			}
+			return s, nil
 		},
+		listServices: k8s.ListServices,
 	}
 }
 
@@ -147,7 +161,7 @@ func (t *ServiceTool) executeGetServices(params json.RawMessage) (string, error)
 	}
 
 	// Get services from the client
-	services, err := t.client.AllServices(toolParams.EnvironmentID)
+	services, err := t.listServices(t.client, toolParams.EnvironmentID)
 	if err != nil {
 		log.Printf("MCP get_services error: %v", err)
 		return "", errors.ParseHTTPError("get_services", err, toolParams.EnvironmentID)
@@ -205,13 +219,7 @@ func (t *ServiceTool) executeExecService(ctx context.Context, params json.RawMes
 			"To run it yourself now:\n\n%s", cliCommand), nil
 	}
 
-	svc, err := t.client.FindService(toolParams.ServiceName, toolParams.EnvironmentID)
-	if err != nil {
-		log.Printf("MCP exec_service error resolving service: %v", err)
-		return "", errors.ParseHTTPError("exec_service", err, toolParams.EnvironmentID)
-	}
-
-	executor, err := t.newExecutor(t.client, toolParams.EnvironmentID, svc)
+	executor, err := t.newExecutor(t.client, toolParams.EnvironmentID, toolParams.ServiceName)
 	if err != nil {
 		log.Printf("MCP exec_service error connecting to the pod: %v", err)
 
@@ -222,7 +230,8 @@ func (t *ServiceTool) executeExecService(ctx context.Context, params json.RawMes
 		return "", errors.NewMCPError("exec_service",
 			fmt.Sprintf("cannot reach service %q: %v", toolParams.ServiceName, err), err).
 			WithSuggestion("The environment may not expose a kubeconfig, or may not be running. " +
-				"Check that it is ready, and that 'shipyard exec' works against it from a terminal")
+				"Check that it is ready, that port forwarding is enabled for it, and that the service is one " +
+				"get_services lists")
 	}
 
 	execCtx, cancel := context.WithTimeout(ctx, execTimeout)
@@ -310,9 +319,13 @@ func (t *ServiceTool) executePortForward(params json.RawMessage) (string, error)
 	// Note: port_forward requires long-running session handling which is not suitable for MCP
 	// Return information about the limitation and CLI command to use
 	ports := strings.Join(toolParams.Ports, ",")
-	return fmt.Sprintf("Cannot start port forwarding via MCP as it requires a persistent connection. To port-forward %s for service %q in environment %q, use the CLI command:\n\nshipyard port-forward --env %s --service %s --ports %s",
+	out := fmt.Sprintf("Cannot start port forwarding via MCP as it requires a persistent connection. To port-forward %s for service %q in environment %q, use the CLI command:\n\nshipyard port-forward --env %s --service %s --ports %s",
 		ports, toolParams.ServiceName, toolParams.EnvironmentID,
-		shellQuote(toolParams.EnvironmentID), shellQuote(toolParams.ServiceName), shellQuote(ports)), nil
+		shellQuote(toolParams.EnvironmentID), shellQuote(toolParams.ServiceName), shellQuote(ports))
+	if hint := k8s.BackingHint(shellQuote(toolParams.EnvironmentID), toolParams.ServiceName, k8s.LocalPort(toolParams.Ports[0])); hint != "" {
+		out += "\n\nOnce it is running: " + hint
+	}
+	return out, nil
 }
 
 // shellJoin renders args as one POSIX shell command line.
