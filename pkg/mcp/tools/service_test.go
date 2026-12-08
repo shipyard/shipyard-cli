@@ -175,12 +175,12 @@ func TestServiceTool_Execute_PortForward_Command(t *testing.T) {
 	tool := NewServiceTool(mockClient, "port_forward")
 
 	result, err := tool.Execute(context.Background(),
-		[]byte(`{"environment_id":"env-123","service_name":"deployment/release.web","ports":["8080:80","3000:3000 x"]}`))
+		[]byte(`{"environment_id":"env-123","service_name":"deployment/release.web","ports":["8080:80","3000"]}`))
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
 
-	want := "shipyard port-forward --env env-123 --service deployment/release.web --ports '8080:80,3000:3000 x'"
+	want := "shipyard port-forward --env env-123 --service deployment/release.web --ports 8080:80,3000"
 	if !strings.Contains(result, want) {
 		t.Errorf("Expected result to contain %q, got: %s", want, result)
 	}
@@ -474,5 +474,53 @@ func TestServiceTool_ExecService_PodFailureKeepsItsReason(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "'requested' not found") {
 		t.Errorf("the reason was rewritten into a missing-service error: %v", err)
+	}
+}
+
+// Ports end up in a command line and in a hint's client commands, so anything
+// but [local:]remote port numbers is refused before either is written.
+func TestServiceTool_PortForward_RejectsInvalidPorts(t *testing.T) {
+	mockClient := client.New(&servicesMockRequester{}, func() string { return "test-org" })
+	tool := NewServiceTool(mockClient, "port_forward")
+	for _, ports := range []string{
+		`["5433$(touch /tmp/pwn):5432"]`,
+		`["5432; rm -rf ~"]`,
+		`["80","8080:80 x"]`,
+		`["0:5432"]`,
+		`["70000"]`,
+		`[":5432"]`,
+		`["5432:"]`,
+		`["1:2:3"]`,
+	} {
+		result, err := tool.Execute(context.Background(),
+			[]byte(`{"environment_id":"env-123","service_name":"preview-postgres","ports":`+ports+`}`))
+		if err == nil || !strings.Contains(err.Error(), "ports") {
+			t.Errorf("ports %s: expected a ports error, got %v (result %q)", ports, err, result)
+		}
+	}
+}
+
+// A backing/ qualifier still gets the backing service's hint; another
+// qualifier names an app workload, which gets none.
+func TestServiceTool_PortForward_QualifiedBackingHint(t *testing.T) {
+	mockClient := client.New(&servicesMockRequester{}, func() string { return "test-org" })
+	tool := NewServiceTool(mockClient, "port_forward")
+
+	result, err := tool.Execute(context.Background(),
+		[]byte(`{"environment_id":"env-123","service_name":"backing/preview-postgres","ports":["5433:5432"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result, "psql -h localhost -p 5433 -U postgres") {
+		t.Errorf("backing/preview-postgres got no DB hint: %s", result)
+	}
+
+	result, err = tool.Execute(context.Background(),
+		[]byte(`{"environment_id":"env-123","service_name":"statefulset/preview-postgres","ports":["5433:5432"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(result, "Once it is running") {
+		t.Errorf("an app workload got the backing hint: %s", result)
 	}
 }

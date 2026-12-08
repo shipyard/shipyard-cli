@@ -316,13 +316,17 @@ func (t *ServiceTool) executePortForward(params json.RawMessage) (string, error)
 		return "", errors.ValidationError("port_forward", "ports", "ports are required. Example: ['8080:80', '3000:3000']")
 	}
 
+	if err := k8s.ValidatePorts(toolParams.Ports); err != nil {
+		return "", errors.ValidationError("port_forward", "ports", err.Error())
+	}
+
 	// Note: port_forward requires long-running session handling which is not suitable for MCP
 	// Return information about the limitation and CLI command to use
 	ports := strings.Join(toolParams.Ports, ",")
 	out := fmt.Sprintf("Cannot start port forwarding via MCP as it requires a persistent connection. To port-forward %s for service %q in environment %q, use the CLI command:\n\nshipyard port-forward --env %s --service %s --ports %s",
 		ports, toolParams.ServiceName, toolParams.EnvironmentID,
 		shellQuote(toolParams.EnvironmentID), shellQuote(toolParams.ServiceName), shellQuote(ports))
-	if hint := k8s.BackingHint(shellQuote(toolParams.EnvironmentID), toolParams.ServiceName, k8s.LocalPort(toolParams.Ports[0])); hint != "" {
+	if hint := k8s.BackingHint(toolParams.EnvironmentID, toolParams.ServiceName, k8s.LocalPort(toolParams.Ports[0])); hint != "" {
 		out += "\n\nOnce it is running: " + hint
 	}
 	return out, nil

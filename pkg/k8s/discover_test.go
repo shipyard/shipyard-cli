@@ -399,3 +399,56 @@ func TestMixedLabelsDuringUpgradePreferHealthyReplica(t *testing.T) {
 		t.Errorf("pods = %d, want both replicas", len(s.pods))
 	}
 }
+
+func TestValidatePorts(t *testing.T) {
+	for _, ok := range [][]string{{"80"}, {"8080:80"}, {"1:65535", "5432"}} {
+		if err := ValidatePorts(ok); err != nil {
+			t.Errorf("%v: %v", ok, err)
+		}
+	}
+	for _, bad := range [][]string{
+		nil, {""}, {"5433$(touch /tmp/pwn):5432"}, {"0"}, {"65536"}, {"123456"}, {":80"}, {"80:"},
+		{"1:2:3"}, {"-1"}, {"+80"}, {" 80"}, {"80", "x"},
+	} {
+		if err := ValidatePorts(bad); err == nil {
+			t.Errorf("%q: expected an error", bad)
+		}
+	}
+}
+
+// A hint only ever holds a validated port, and quotes the environment ID.
+func TestBackingHintQuotingAndQualifiers(t *testing.T) {
+	hint := BackingHint("env 1;x", "backing/"+PreviewPostgresService, "5433$(id)")
+	if strings.Contains(hint, "$(id)") || !strings.Contains(hint, "-p <local port>") {
+		t.Errorf("unvalidated port reached the hint: %s", hint)
+	}
+	if !strings.Contains(hint, "--env 'env 1;x' --service backing/preview-postgres") {
+		t.Errorf("environment not quoted: %s", hint)
+	}
+	if hint := BackingHint("env-1", "statefulset/"+PreviewPostgresService, "5433"); hint != "" {
+		t.Errorf("an app workload got a hint: %s", hint)
+	}
+	if hint := BackingHint("env-1", "backing/"+AWSEmulatorService, "4566"); !strings.Contains(hint, "http://localhost:4566") {
+		t.Errorf("emulator hint: %s", hint)
+	}
+}
+
+// A Helm environment never takes a service from core's list, whose entries
+// lead to the Compose component label its pods don't carry.
+func TestHelmEnvironmentIgnoresCoreList(t *testing.T) {
+	attrs := types.EnvironmentAttributes{
+		SourceType: types.SourceHelm,
+		Services:   []types.Service{{Name: "web", SanitizedName: "web"}},
+	}
+	s := fakeService(newPod("rel-web-1a-aaaaa", deployment("rel-web", "1a")))
+	svc, err := s.find(context.Background(), attrs, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if svc.Workload != "deployment/rel-web" {
+		t.Errorf("service = %+v, want the discovered deployment/rel-web", svc)
+	}
+	if err := s.use(context.Background(), svc); err != nil || s.pod != "rel-web-1a-aaaaa" {
+		t.Errorf("pod = %q, %v", s.pod, err)
+	}
+}

@@ -336,14 +336,25 @@ func PortForwardHint(envID string, svc *types.Service, localPort string) string 
 	if svc == nil || !svc.Backing {
 		return ""
 	}
-	return BackingHint(envID, svc.Name, localPort)
+	return BackingHint(envID, BackingKind+"/"+svc.Name, localPort)
 }
 
-// BackingHint is PortForwardHint for a service known only by name.
+// BackingHint is PortForwardHint for a service known only by the name the user
+// gave: a backing service's bare name, or one qualified by backing/. A name
+// with any other qualifier (statefulset/preview-postgres) is an app's own
+// workload and gets no hint. localPort is used only if it is a valid port
+// number; envID is shell-quoted.
 func BackingHint(envID, name, localPort string) string {
-	if localPort == "" {
+	if kind, bare, ok := strings.Cut(name, "/"); ok {
+		if kind != BackingKind {
+			return ""
+		}
+		name = bare
+	}
+	if _, err := parsePort(localPort); err != nil {
 		localPort = "<local port>"
 	}
+	env := shellQuote(envID)
 	switch name {
 	case AWSEmulatorService:
 		return fmt.Sprintf("The AWS emulator is at http://localhost:%s. Use the dummy credentials it accepts:\n\n"+
@@ -355,13 +366,13 @@ func BackingHint(envID, name, localPort string) string {
 			"  psql -h localhost -p %s -U postgres\n\n"+
 			"Its password is in the database's pod; print it with:\n\n"+
 			"  shipyard exec --env %s --service backing/%s -- cat /shipyard-db/postgres/.shipyard-admin-password",
-			localPort, localPort, envID, name)
+			localPort, localPort, env, name)
 	case PreviewMySQLService:
 		return fmt.Sprintf("The preview MySQL database is at 127.0.0.1:%s, admin user root:\n\n"+
 			"  mysql -h 127.0.0.1 -P %s -u root -p\n\n"+
 			"Its password is in the database's pod; print it with:\n\n"+
 			"  shipyard exec --env %s --service backing/%s -- cat /shipyard-db/mysql/.shipyard-admin-password",
-			localPort, localPort, envID, name)
+			localPort, localPort, env, name)
 	}
 	return ""
 }
@@ -370,4 +381,53 @@ func BackingHint(envID, name, localPort string) string {
 func LocalPort(spec string) string {
 	local, _, _ := strings.Cut(spec, ":")
 	return local
+}
+
+// ValidatePorts checks port-forward specs: each "[local:]remote", both ports
+// numbers from 1 to 65535. Anything else is refused before it reaches a
+// command line or a hint.
+func ValidatePorts(specs []string) error {
+	if len(specs) == 0 {
+		return fmt.Errorf("no ports given: pass [local:]remote, for example 8080:80")
+	}
+	for _, spec := range specs {
+		local, remote, hasLocal := strings.Cut(spec, ":")
+		if !hasLocal {
+			remote = local
+		}
+		if _, err := parsePort(remote); err != nil {
+			return fmt.Errorf("invalid port %q: pass [local:]remote, each a number from 1 to 65535, for example 8080:80", spec)
+		}
+		if hasLocal {
+			if _, err := parsePort(local); err != nil {
+				return fmt.Errorf("invalid port %q: pass [local:]remote, each a number from 1 to 65535, for example 8080:80", spec)
+			}
+		}
+	}
+	return nil
+}
+
+// parsePort accepts only 1 to 5 digits naming a port from 1 to 65535.
+func parsePort(s string) (int, error) {
+	if len(s) == 0 || len(s) > 5 || strings.IndexFunc(s, func(r rune) bool { return r < '0' || r > '9' }) != -1 {
+		return 0, fmt.Errorf("not a port number: %q", s)
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > 65535 {
+		return 0, fmt.Errorf("port out of range: %q", s)
+	}
+	return n, nil
+}
+
+// shellQuote leaves plain words alone and single-quotes anything else, so a
+// shell passes it through as one literal argument.
+func shellQuote(s string) string {
+	plain := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			strings.ContainsRune("_-./:@%+,", r)
+	}
+	if s != "" && strings.IndexFunc(s, func(r rune) bool { return !plain(r) }) == -1 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

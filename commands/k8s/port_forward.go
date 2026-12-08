@@ -56,6 +56,9 @@ func handlePortForwardCmd(c client.Client) error {
 	id := viper.GetString("env")
 	serviceName := viper.GetString("service")
 	ports := viper.GetStringSlice("ports")
+	if err := k8s.ValidatePorts(ports); err != nil {
+		return err
+	}
 
 	k, svc, err := k8s.Open(c, id, serviceName)
 	if err != nil {
@@ -64,10 +67,8 @@ func handlePortForwardCmd(c client.Client) error {
 
 	// A backing service gets told how to connect: which client, which
 	// credentials. The hint holds no secret.
-	if len(ports) > 0 {
-		if hint := k8s.PortForwardHint(id, svc, k8s.LocalPort(ports[0])); hint != "" {
-			display.Println(hint)
-		}
+	if hint := k8s.PortForwardHint(id, svc, k8s.LocalPort(ports[0])); hint != "" {
+		display.Println(hint)
 	}
 
 	stop := k8s.StartActivityHeartbeat(context.Background(), c, id, k8s.ActivitySourcePortForward, k8s.ActivityHeartbeatInterval)

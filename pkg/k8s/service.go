@@ -223,9 +223,14 @@ func kubeconfigError(err error) error {
 
 // find resolves name among the environment's services (see Open).
 func (c *Service) find(ctx context.Context, attrs types.EnvironmentAttributes, name string) (*types.Service, error) {
-	for i := range attrs.Services {
-		if attrs.Services[i].Name == name {
-			return &attrs.Services[i], nil
+	// Core's list names a Compose app's services. A Helm chart app's pods
+	// don't carry the component label that list leads to, so it is found by
+	// discovery alone.
+	if !isHelm(attrs) {
+		for i := range attrs.Services {
+			if attrs.Services[i].Name == name {
+				return &attrs.Services[i], nil
+			}
 		}
 	}
 	ws, err := c.discover(ctx)
