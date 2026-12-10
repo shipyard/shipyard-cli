@@ -17,7 +17,10 @@ ENV GIT_COMMIT=$git_commit
 RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -o /shipyard \
     -ldflags "-s -w -X github.com/shipyard/shipyard-cli/version.Version=${VERSION} -X github.com/shipyard/shipyard-cli/version.GitCommit=${GIT_COMMIT}"
 
-FROM alpine:3.22
+# Alpine pinned by digest (alpine:3.25.0, the multi-arch index); apk upgrade takes the security
+# fixes (openssl) released since. To update: docker buildx imagetools inspect alpine:<tag>.
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+RUN apk --no-cache upgrade
 COPY --from=build /shipyard /usr/local/bin
 
 # The hosted MCP server holds its client secret and users' exchanged tokens;
