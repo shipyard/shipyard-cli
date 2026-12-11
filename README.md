@@ -6,6 +6,9 @@ Using an AI assistant? The CLI includes an MCP server: see [Use Shipyard from an
 
 ## Installation
 
+Releases are built for Linux, macOS and Windows on amd64 and arm64. macOS needs 13 Ventura or later; 1.13.1 is the last
+release that runs on macOS 12 (`curl https://www.shipyard.sh/install.sh | SHIPYARD_VERSION=1.13.1 bash`).
+
 - **Linux and macOS**
     ```
     curl https://www.shipyard.sh/install.sh | bash
@@ -85,8 +88,9 @@ shipyard upgrade
 
 `shipyard update` does the same thing. It installs the latest release and shows its release notes. A Homebrew install
 is upgraded with `brew upgrade shipyard`; any other install downloads the release binary, verifies it against the
-release's `checksums.txt`, and replaces the running binary. If that binary is in a directory you can't write to, such as
-`/usr/local/bin`, run `sudo shipyard upgrade`.
+release's `checksums.txt`, checks that it runs on this system (`--version`), and replaces the running binary. A
+release that can't run here, such as one that needs a newer macOS, is refused and the current binary is left in place.
+If the binary is in a directory you can't write to, such as `/usr/local/bin`, run `sudo shipyard upgrade`.
 
 Add `--prerelease` to include pre-releases, or `--force` to reinstall the current release (for a Homebrew install, use
 `brew reinstall shipyard` instead).

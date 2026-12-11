@@ -76,6 +76,19 @@ main() {
         exit 1
     fi
 
+    # Releases after 1.13.1 are built with Go 1.27, which needs macOS 13. A
+    # pinned SHIPYARD_VERSION may be an older release, so only the latest is
+    # refused here; the trial run below catches any binary that can't start.
+    if [[ "$OS" == darwin && -z "${SHIPYARD_VERSION:-}" ]] && command -v sw_vers >/dev/null 2>&1; then
+        macos="$(sw_vers -productVersion)"
+        if [[ "${macos%%.*}" =~ ^[0-9]+$ ]] && (( ${macos%%.*} < 13 )); then
+            echo "The latest shipyard needs macOS 13 Ventura or later; this Mac runs macOS ${macos}." >&2
+            echo "1.13.1 is the last release that runs on macOS 12. To install it:" >&2
+            echo "    curl https://www.shipyard.sh/install.sh | SHIPYARD_VERSION=1.13.1 bash" >&2
+            exit 1
+        fi
+    fi
+
     VERSION="${SHIPYARD_VERSION:-$(last_version)}"
     VERSION="${VERSION#v}"
     ASSET="shipyard-${OS}-${ARCH}"
@@ -88,6 +101,17 @@ main() {
     curl --silent --show-error --location --fail --output "${workdir}/checksums.txt" \
         "${RELEASES_URL}/download/v${VERSION}/checksums.txt"
     verify_download "${workdir}/shipyard" "$ASSET" "${workdir}/checksums.txt"
+
+    # A verified binary can still fail to start on this OS version; don't
+    # replace a working install with it.
+    chmod +x "${workdir}/shipyard"
+    if ! "${workdir}/shipyard" --version >/dev/null 2>&1; then
+        echo "shipyard ${VERSION} doesn't run on this system; not installing." >&2
+        if [[ "$OS" == darwin ]]; then
+            echo "Releases after 1.13.1 need macOS 13 Ventura or later." >&2
+        fi
+        exit 1
+    fi
 
     # Create the install dir if it's missing, and use sudo only when we can't
     # create or write it ourselves. install(1) sets the mode regardless of
