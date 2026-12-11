@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1243,5 +1244,145 @@ func TestHelmValuesSchema(t *testing.T) {
 	}
 	if _, ok := props("plan_application")["helm_values"]; ok {
 		t.Error("plan_application takes no helm_values: it plans one repo")
+	}
+}
+
+func TestCreateApplicationCodeRepos(t *testing.T) {
+	created := `{"status":"created","data":{"id":"app-uuid-1"}}`
+	t.Run("several code repos", func(t *testing.T) {
+		c, got := newAppServer(t, http.StatusCreated, created)
+		args := `{"head_sha":"abc123","source_type":"HELM","code_repos":[` +
+			`{"repo":"acme/api","branch":"feature-x"},` +
+			`{"repo":"worker","branch":"main","helm_values":{"postgres":{"enabled":false}}},` +
+			`{"repo":"other-org/web","branch":"main","helm_values":null}],` +
+			`"helm_repos":[{"repo":"acme/chart","branch":"main"}]}`
+		if _, err := NewApplicationTool(c, "create_application").Execute(context.Background(), json.RawMessage(args)); err != nil {
+			t.Fatal(err)
+		}
+		if got.method != http.MethodPost || got.body["source_type"] != "HELM" || got.body["head_sha"] != "abc123" {
+			t.Errorf("sent %s %v", got.method, got.body)
+		}
+		if name, _ := got.body["application_name"].(string); name != "api-feature-x" {
+			t.Errorf("application_name = %q, want the first code repo's default", name)
+		}
+		projects := got.body["projects"].([]any)
+		want := []map[string]any{
+			{"repo_owner": "acme", "repo_name": "api", "branch": "feature-x", "helm_code_repo": true},
+			{"repo_owner": "acme", "repo_name": "worker", "branch": "main", "helm_code_repo": true,
+				"helm_values": map[string]any{"postgres": map[string]any{"enabled": false}}},
+			{"repo_owner": "other-org", "repo_name": "web", "branch": "main", "helm_code_repo": true},
+			{"repo_owner": "acme", "repo_name": "chart", "branch": "main"},
+		}
+		if len(projects) != len(want) {
+			t.Fatalf("projects = %v, want %d entries", projects, len(want))
+		}
+		for i := range want {
+			if !reflect.DeepEqual(projects[i], want[i]) {
+				t.Errorf("projects[%d] = %v, want %v", i, projects[i], want[i])
+			}
+		}
+	})
+	t.Run("source_type implied", func(t *testing.T) {
+		c, got := newAppServer(t, http.StatusCreated, created)
+		args := `{"head_sha":"abc123","app_name":"stack","code_repos":[{"repo":"acme/api","branch":"main"},{"repo":"acme/worker","branch":"main"}]}`
+		if _, err := NewApplicationTool(c, "create_application").Execute(context.Background(), json.RawMessage(args)); err != nil {
+			t.Fatal(err)
+		}
+		if got.body["source_type"] != "HELM" || got.body["application_name"] != "stack" {
+			t.Errorf("body = %v, want source_type HELM and the given name", got.body)
+		}
+	})
+	for _, tc := range []struct{ name, args, wantErr string }{
+		{"with repo", `{"head_sha":"a","repo":"acme/api","branch":"main","code_repos":[{"repo":"acme/api","branch":"main"}]}`, "code_repos replaces repo"},
+		{"with helm_values", `{"head_sha":"a","helm_values":{"a":1},"code_repos":[{"repo":"acme/api","branch":"main"}]}`, "code_repos replaces repo"},
+		{"compose", `{"head_sha":"a","source_type":"COMPOSE","code_repos":[{"repo":"acme/api","branch":"main"}]}`, "only for source_type HELM"},
+		{"first bare", `{"head_sha":"a","code_repos":[{"repo":"api","branch":"main"}]}`, "the first code repo needs its owner"},
+		{"no branch", `{"head_sha":"a","code_repos":[{"repo":"acme/api","branch":"main"},{"repo":"worker"}]}`, "code_repos[1]: invalid branch: branch is required"},
+		{"duplicate", `{"head_sha":"a","code_repos":[{"repo":"acme/api","branch":"main"},{"repo":"other/API","branch":"main"}]}`, `code_repos[1]: a repo named "api"`},
+		{"duplicate helm repo", `{"head_sha":"a","code_repos":[{"repo":"acme/api","branch":"main"}],"helm_repos":[{"repo":"acme/api","branch":"main"}]}`, `helm_repos[0]: a repo named "api"`},
+		{"bad values", `{"head_sha":"a","code_repos":[{"repo":"acme/api","branch":"main","helm_values":[1]}]}`, "code_repos[0]: helm_values must be a JSON object"},
+		{"no head_sha", `{"code_repos":[{"repo":"acme/api","branch":"main"}]}`, "head_sha is required"},
+		{"no repo at all", `{"head_sha":"a","source_type":"HELM"}`, "repo"},
+		{"services", `{"head_sha":"a","services":["web"],"code_repos":[{"repo":"acme/api","branch":"main"}]}`, "services cannot be set"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, got := newAppServer(t, http.StatusCreated, created)
+			_, err := NewApplicationTool(c, "create_application").Execute(context.Background(), json.RawMessage(tc.args))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+			if got.method != "" {
+				t.Errorf("sent %s %s, want no request", got.method, got.path)
+			}
+		})
+	}
+	t.Run("too many", func(t *testing.T) {
+		c, _ := newAppServer(t, http.StatusCreated, created)
+		repos := make([]string, maxCodeRepos+1)
+		for i := range repos {
+			repos[i] = `{"repo":"acme/r` + strconv.Itoa(i) + `","branch":"main"}`
+		}
+		args := `{"head_sha":"a","code_repos":[` + strings.Join(repos, ",") + `]}`
+		_, err := NewApplicationTool(c, "create_application").Execute(context.Background(), json.RawMessage(args))
+		if err == nil || !strings.Contains(err.Error(), "at most 11 code_repos") {
+			t.Fatalf("err = %v, want the cap", err)
+		}
+	})
+}
+
+func TestUpdateApplicationHelmCodeRepo(t *testing.T) {
+	c, got := newAppServer(t, http.StatusOK, `{"data":{"id":"app-uuid-1"}}`)
+	args := `{"application_id":"app-uuid-1","projects":[` +
+		`{"repo":"api","helm_code_repo":true},` +
+		`{"repo":"acme/worker","branch":"main","helm_code_repo":true,"helm_values":{"postgres":{"enabled":false}}},` +
+		`{"repo":"old","helm_code_repo":false},` +
+		`{"repo":"web","branch":"dev"}]}`
+	if _, err := NewApplicationTool(c, "update_application").Execute(context.Background(), json.RawMessage(args)); err != nil {
+		t.Fatal(err)
+	}
+	projects := got.body["projects"].([]any)
+	for i, want := range []any{true, true, false, nil} {
+		got, ok := projects[i].(map[string]any)["helm_code_repo"]
+		if want == nil {
+			if ok {
+				t.Errorf("projects[%d].helm_code_repo = %v, want it left out", i, got)
+			}
+			continue
+		}
+		if got != want {
+			t.Errorf("projects[%d].helm_code_repo = %v, want %v", i, got, want)
+		}
+	}
+	worker := projects[1].(map[string]any)
+	if worker["repo_owner"] != "acme" || worker["repo_name"] != "worker" || worker["helm_values"] == nil {
+		t.Errorf("added code repo = %v", worker)
+	}
+}
+
+func TestCodeReposSchema(t *testing.T) {
+	create := applicationToolDefinitions["create_application"].InputSchema.(map[string]interface{})
+	props := create["properties"].(map[string]interface{})
+	codeRepos, ok := props["code_repos"].(map[string]interface{})
+	if !ok || codeRepos["type"] != "array" {
+		t.Fatalf("create_application code_repos = %v", props["code_repos"])
+	}
+	item := codeRepos["items"].(map[string]interface{})["properties"].(map[string]interface{})
+	for _, field := range []string{"repo", "branch", "helm_values"} {
+		if _, ok := item[field]; !ok {
+			t.Errorf("code_repos items lack %s", field)
+		}
+	}
+	// code_repos replaces repo and branch, so they can't be required
+	if req := create["required"].([]string); !reflect.DeepEqual(req, []string{"head_sha"}) {
+		t.Errorf("create_application required = %v, want head_sha only", req)
+	}
+	update := applicationToolDefinitions["update_application"].InputSchema.(map[string]interface{})["properties"].(map[string]interface{})["projects"].(map[string]interface{})["items"].(map[string]interface{})["properties"].(map[string]interface{})
+	codeRepo, _ := update["helm_code_repo"].(map[string]interface{})
+	if codeRepo["type"] != "boolean" || !strings.Contains(codeRepo["description"].(string), "send each current code repo") {
+		t.Errorf("update_application helm_code_repo = %v", update["helm_code_repo"])
+	}
+	plan := applicationToolDefinitions["plan_application"].InputSchema.(map[string]interface{})["properties"].(map[string]interface{})
+	if _, ok := plan["code_repos"]; ok {
+		t.Error("plan_application takes no code_repos: core follows dependsOn from the planned repo")
 	}
 }

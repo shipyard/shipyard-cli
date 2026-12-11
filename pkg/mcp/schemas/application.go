@@ -58,7 +58,7 @@ func helmValuesSchema(update bool) map[string]interface{} {
 		description += ". Replaces the app's current override for the repo whole; omit it to keep the current one, " +
 			"or use clear_helm_values to remove it"
 	} else {
-		description += ". Applies to repo, the code repo, not to helm_repos"
+		description += ". Applies to this code repo only, not to helm_repos"
 	}
 	return map[string]interface{}{
 		"type":        "object",
@@ -93,9 +93,9 @@ func CreateApplicationSchema() map[string]interface{} {
 	return map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
-			"repo":     map[string]interface{}{"type": "string", "description": "GitHub repo as owner/name"},
-			"branch":   map[string]interface{}{"type": "string", "description": "Branch to build, already pushed"},
-			"app_name": map[string]interface{}{"type": "string", "description": "Application name, unique in the org: pass the plan's app_name unless the user chose another (defaults to <repo>-<branch>)"},
+			"repo":     map[string]interface{}{"type": "string", "description": "GitHub repo as owner/name. Required unless code_repos is given"},
+			"branch":   map[string]interface{}{"type": "string", "description": "Branch to build, already pushed. Required unless code_repos is given"},
+			"app_name": map[string]interface{}{"type": "string", "description": "Application name, unique in the org: pass the plan's app_name unless the user chose another (defaults to <repo>-<branch>, the first code repo's with code_repos)"},
 			"services": stringArray("Compose services to enable, at least one for a Compose app: the plan's services with " +
 				"enabled_by_default, plus any the user turns on. None for a Helm chart app"),
 			"source_type": sourceTypeSchema("Pass the plan's source_type; omitted means COMPOSE"),
@@ -130,8 +130,27 @@ func CreateApplicationSchema() map[string]interface{} {
 				"description": "Compose file path, when the plan's compose_file is not the default",
 			},
 			"helm_values": helmValuesSchema(false),
+			"code_repos": map[string]interface{}{
+				"type":     "array",
+				"maxItems": 11,
+				"description": "HELM only, in place of repo, branch and helm_values: a Helm app with several code repos, " +
+					"each with its own .shipyard/helm.yml and Helm release. The planned repo comes first (head_sha is its " +
+					"commit), then the plan's other repos with role code, each with its branch. The chart and values " +
+					"files repos still go in helm_repos. Leave it out for a single code repo",
+				"items": map[string]interface{}{
+					"type": "object",
+					"properties": map[string]interface{}{
+						"repo": map[string]interface{}{"type": "string", "description": "GitHub repo as owner/name; " +
+							"after the first, a bare name means the first entry's owner"},
+						"branch":      map[string]interface{}{"type": "string", "description": "Branch to build, already pushed"},
+						"helm_values": helmValuesSchema(false),
+					},
+					"required": []string{"repo", "branch"},
+				},
+			},
 		},
-		"required": []string{"repo", "branch", "head_sha"},
+		// repo and branch, unless code_repos replaces them
+		"required": []string{"head_sha"},
 	}
 }
 
@@ -156,6 +175,14 @@ func UpdateApplicationSchema() map[string]interface{} {
 						"selected_profiles": stringArray("Compose profiles to turn on: each enabled service whose " +
 							"enabled_by_default is false needs one of its profiles here"),
 						"helm_values": helmValuesSchema(true),
+						"helm_code_repo": map[string]interface{}{
+							"type": "boolean",
+							"description": "HELM app only: true makes the repo a code repo, with its own " +
+								".shipyard/helm.yml and Helm release (add one with owner/name and a branch); false makes it " +
+								"no longer one. When any entry sends true, every code repo not sent with true stops being " +
+								"one: to add a code repo and keep the current ones, send each current code repo with " +
+								"helm_code_repo true too. Omit to leave the marking alone",
+						},
 						"clear_helm_values": map[string]interface{}{
 							"type": "boolean",
 							"description": "HELM code repo only: true removes the app's Helm values override for the repo, " +

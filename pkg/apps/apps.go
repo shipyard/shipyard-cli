@@ -177,6 +177,9 @@ type Project struct {
 	// HelmCodeRepo marks a Helm application's code repo, whose
 	// .shipyard/helm.yml configures it.
 	HelmCodeRepo bool
+	// UnmarkHelmCodeRepo sends helm_code_repo false on update, which makes the
+	// repo no longer a code repo. Ignored with HelmCodeRepo.
+	UnmarkHelmCodeRepo bool
 	// HelmValues is the app's Helm values override for this code repo, sent
 	// as helm_values: a JSON object, or the JSON null literal to clear it on
 	// update. Nil (omitted) leaves it alone. Core merges it above the repo's
@@ -330,6 +333,8 @@ func projectPayload(p Project, requireOwner bool) (map[string]any, error) {
 	}
 	if p.HelmCodeRepo {
 		out["helm_code_repo"] = true
+	} else if p.UnmarkHelmCodeRepo {
+		out["helm_code_repo"] = false
 	}
 	// nil leaves the override alone; null clears it
 	if p.HelmValues != nil {

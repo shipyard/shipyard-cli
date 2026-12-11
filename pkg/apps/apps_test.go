@@ -435,3 +435,30 @@ func TestCheckHelmValues(t *testing.T) {
 		}
 	}
 }
+
+// helm_code_repo on update: true marks, false unmarks, unset sends nothing
+// (core then leaves the marking alone).
+func TestUpdatePayloadHelmCodeRepo(t *testing.T) {
+	payload, err := UpdatePayload(UpdateRequest{Projects: []Project{
+		{Repo: "acme/worker", Branch: "main", HelmCodeRepo: true},
+		{Repo: "api", UnmarkHelmCodeRepo: true},
+		{Repo: "web", Branch: "dev"},
+		{Repo: "both", HelmCodeRepo: true, UnmarkHelmCodeRepo: true},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects := payload["projects"].([]map[string]any)
+	for i, want := range []any{true, false, nil, true} {
+		got, ok := projects[i]["helm_code_repo"]
+		if want == nil {
+			if ok {
+				t.Errorf("projects[%d].helm_code_repo = %v, want it left out", i, got)
+			}
+			continue
+		}
+		if got != want {
+			t.Errorf("projects[%d].helm_code_repo = %v, want %v", i, got, want)
+		}
+	}
+}
