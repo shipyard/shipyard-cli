@@ -45,6 +45,27 @@ func envSchema() map[string]interface{} {
 	}
 }
 
+// helmValuesSchema is a Helm code repo's values override. update adds how to
+// keep or clear one already stored. One plain type, as for routes: a stored
+// override is cleared with clear_helm_values, not a null value.
+func helmValuesSchema(update bool) map[string]interface{} {
+	description := "HELM code repo only: Helm values this app sets for the repo's release, as a JSON object. " +
+		"Merged above the values in the repo's .shipyard/helm.yml and below the image tags Shipyard sets, so the " +
+		"repo itself is unchanged and still runs on its own. Use it in a multi-repo app to turn off a service the " +
+		"repo bundles, e.g. {\"postgres\": {\"enabled\": false}}; it works only for what the chart exposes as a " +
+		"value. Not for secrets: values are stored and returned in plain text, so use env vars for them"
+	if update {
+		description += ". Replaces the app's current override for the repo whole; omit it to keep the current one, " +
+			"or use clear_helm_values to remove it"
+	} else {
+		description += ". Applies to repo, the code repo, not to helm_repos"
+	}
+	return map[string]interface{}{
+		"type":        "object",
+		"description": description,
+	}
+}
+
 func sourceTypeSchema(description string) map[string]interface{} {
 	return map[string]interface{}{
 		"type": "string",
@@ -108,6 +129,7 @@ func CreateApplicationSchema() map[string]interface{} {
 				"type":        "string",
 				"description": "Compose file path, when the plan's compose_file is not the default",
 			},
+			"helm_values": helmValuesSchema(false),
 		},
 		"required": []string{"repo", "branch", "head_sha"},
 	}
@@ -133,6 +155,12 @@ func UpdateApplicationSchema() map[string]interface{} {
 						"remove_routes":    stringArray("Services whose route to remove, which puts back the route from the compose file"),
 						"selected_profiles": stringArray("Compose profiles to turn on: each enabled service whose " +
 							"enabled_by_default is false needs one of its profiles here"),
+						"helm_values": helmValuesSchema(true),
+						"clear_helm_values": map[string]interface{}{
+							"type": "boolean",
+							"description": "HELM code repo only: true removes the app's Helm values override for the repo, " +
+								"so the release gets only its .shipyard/helm.yml values. Not with helm_values",
+						},
 					},
 					"required": []string{"repo"},
 				},

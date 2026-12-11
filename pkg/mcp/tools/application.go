@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	stderrors "errors"
@@ -78,6 +79,7 @@ var applicationToolDefinitions = map[string]ToolDefinition{
 			"For a Helm chart app (the plan's source_type HELM) pass source_type HELM, no services, routes, " +
 			"compose_filename or selected_profiles, and helm_repos: every entry of the plan's repos except the code " +
 			"repo, with its branch. Env items for a Helm app reach every container of the release: pass services []. " +
+			"helm_values (HELM only, optional) sets the app's values override for the code repo. " +
 			untrustedPlanNote + bypassTokenNote + "Returns status created with the new app, or " + nextStepNote,
 		InputSchema: schemas.CreateApplicationSchema(),
 	},
@@ -91,6 +93,8 @@ var applicationToolDefinitions = map[string]ToolDefinition{
 			"from an earlier request is unfinished, and it can still replace what's deployed. Enabling a " +
 			"service whose enabled_by_default is false needs its profile in selected_profiles. It does not set env vars: " +
 			"use put_env_vars for runtime variables and the Shipyard dashboard for build args. " +
+			"For a Helm app's code repo, projects[].helm_values sets the app's values override for that repo, e.g. to " +
+			"turn off a database it bundles when another repo of the app provides one, and clear_helm_values removes it. " +
 			bypassTokenNote + needsActionNote,
 		InputSchema: schemas.UpdateApplicationSchema(),
 	},
@@ -379,6 +383,8 @@ func (t *ApplicationTool) executeCreate(params json.RawMessage) (string, error) 
 		SelectedProfiles []string          `json:"selected_profiles,omitempty"`
 		SourceType       string            `json:"source_type,omitempty"`
 		HelmRepos        []helmRepoRef     `json:"helm_repos,omitempty"`
+		// HelmValues stays raw so the override reaches core as the agent wrote it
+		HelmValues json.RawMessage `json:"helm_values,omitempty"`
 	}
 	if err := json.Unmarshal(params, &toolParams); err != nil {
 		// A JSON error can quote the input, which may hold a value
@@ -421,6 +427,19 @@ func (t *ApplicationTool) executeCreate(params json.RawMessage) (string, error) 
 	} else if len(toolParams.HelmRepos) > 0 {
 		return "", errors.ValidationError(t.name, "helm_repos", "helm_repos is only for source_type HELM")
 	}
+	// A new app has no override to clear, so null is the same as leaving it out
+	helmValues := toolParams.HelmValues
+	if string(bytes.TrimSpace(helmValues)) == "null" {
+		helmValues = nil
+	}
+	if helmValues != nil {
+		if !helm {
+			return "", errors.ValidationError(t.name, "helm_values", "helm_values is only for source_type HELM")
+		}
+		if err := apps.CheckHelmValues(helmValues); err != nil {
+			return "", errors.ValidationError(t.name, "helm_values", err.Error())
+		}
+	}
 	unfilled := ""
 	if !helm {
 		unfilled = fillEnvServices(t.client, toolParams.Repo, toolParams.Branch, toolParams.HeadSHA, toolParams.ComposeFilename, toolParams.Env)
@@ -458,6 +477,7 @@ func (t *ApplicationTool) executeCreate(params json.RawMessage) (string, error) 
 		ComposeFilename:  toolParams.ComposeFilename,
 		SelectedProfiles: toolParams.SelectedProfiles,
 		HelmCodeRepo:     helm,
+		HelmValues:       helmValues,
 	}
 	var others []apps.Project
 	for _, other := range toolParams.HelmRepos {
@@ -491,6 +511,11 @@ func (t *ApplicationTool) executeUpdate(params json.RawMessage) (string, error) 
 			RemoveRoutes     []string          `json:"remove_routes,omitempty"`
 			ComposeFilename  string            `json:"compose_filename,omitempty"`
 			SelectedProfiles []string          `json:"selected_profiles,omitempty"`
+			// HelmValues is nil when omitted and the literal null when the
+			// agent sent null, which clears the override as ClearHelmValues
+			// does: the two differ
+			HelmValues      json.RawMessage `json:"helm_values,omitempty"`
+			ClearHelmValues bool            `json:"clear_helm_values,omitempty"`
 		} `json:"projects,omitempty"`
 		RemoveRepos []string `json:"remove_repos,omitempty"`
 		// Env is read only to refuse it: core's PATCH ignores env vars, so
@@ -520,6 +545,17 @@ func (t *ApplicationTool) executeUpdate(params json.RawMessage) (string, error) 
 		if err := validation.ValidateBranchName(p.Branch); err != nil {
 			return "", errors.ValidationError(t.name, "projects", fmt.Sprintf("projects[%d]: %v", i, err))
 		}
+		helmValues := p.HelmValues
+		if p.ClearHelmValues {
+			if helmValues != nil && string(bytes.TrimSpace(helmValues)) != "null" {
+				return "", errors.ValidationError(t.name, "projects", fmt.Sprintf("projects[%d]: pass helm_values or "+
+					"clear_helm_values, not both", i))
+			}
+			helmValues = json.RawMessage("null")
+		}
+		if err := apps.CheckHelmValues(helmValues); err != nil {
+			return "", errors.ValidationError(t.name, "projects", fmt.Sprintf("projects[%d]: %v", i, err))
+		}
 		req.Projects = append(req.Projects, apps.Project{
 			Repo:             p.Repo,
 			Branch:           p.Branch,
@@ -527,6 +563,7 @@ func (t *ApplicationTool) executeUpdate(params json.RawMessage) (string, error) 
 			Routes:           routeLabels(p.Routes, p.RemoveRoutes),
 			ComposeFilename:  p.ComposeFilename,
 			SelectedProfiles: p.SelectedProfiles,
+			HelmValues:       helmValues,
 		})
 	}
 	payload, err := apps.UpdatePayload(req)

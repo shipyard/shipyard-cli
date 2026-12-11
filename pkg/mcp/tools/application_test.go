@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -1091,5 +1092,156 @@ func TestCreateApplicationKeepsGivenEnvServices(t *testing.T) {
 		if secrets[name] != want {
 			t.Errorf("secret %s services = %q, want %s", name, secrets[name], want)
 		}
+	}
+}
+
+// On update, helm_values omitted keeps the app's override, null or
+// clear_helm_values clears it, and an object replaces it: core must see the
+// difference.
+func TestUpdateApplicationHelmValues(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		project string
+		want    string // "" = absent
+		wantErr string
+	}{
+		{name: "omitted", project: `{"repo":"api","branch":"main"}`},
+		{name: "null", project: `{"repo":"api","helm_values":null}`, want: "null"},
+		{name: "clear flag", project: `{"repo":"api","clear_helm_values":true}`, want: "null"},
+		{name: "clear flag with null", project: `{"repo":"api","clear_helm_values":true,"helm_values":null}`, want: "null"},
+		{name: "object", project: `{"repo":"api","helm_values":{"postgres":{"enabled":false}}}`, want: `{"postgres":{"enabled":false}}`},
+		{name: "empty object", project: `{"repo":"api","helm_values":{}}`, want: `{}`},
+		{name: "clear flag false", project: `{"repo":"api","clear_helm_values":false,"helm_values":{"a":1}}`, want: `{"a":1}`},
+		{name: "both", project: `{"repo":"api","clear_helm_values":true,"helm_values":{"a":1}}`, wantErr: "not both"},
+		{name: "array", project: `{"repo":"api","helm_values":[1]}`, wantErr: "helm_values must be a JSON object"},
+		{name: "string", project: `{"repo":"api","helm_values":"postgres.enabled=false"}`, wantErr: "helm_values must be a JSON object"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var raw []byte
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, _ = io.ReadAll(r.Body)
+				_, _ = w.Write([]byte(`{"data":{"id":"app-uuid-1"}}`))
+			}))
+			t.Cleanup(server.Close)
+			viper.Set("api_url", server.URL)
+			t.Cleanup(func() { viper.Set("api_url", "") })
+			t.Setenv("SHIPYARD_API_TOKEN", "fake-token")
+			c := client.New(requests.New(), func() string { return "example-org" })
+
+			args := `{"application_id":"app-uuid-1","projects":[` + tc.project + `]}`
+			_, err := NewApplicationTool(c, "update_application").Execute(context.Background(), json.RawMessage(args))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				if raw != nil {
+					t.Errorf("sent %s, want no request", raw)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body struct {
+				Projects []map[string]json.RawMessage `json:"projects"`
+			}
+			if err := json.Unmarshal(raw, &body); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := body.Projects[0]["helm_values"]
+			if tc.want == "" {
+				if ok {
+					t.Errorf("helm_values = %s, want it left out", got)
+				}
+				return
+			}
+			if !ok || string(got) != tc.want {
+				t.Errorf("helm_values = %s (present %v), want %s", got, ok, tc.want)
+			}
+			if _, ok := body.Projects[0]["clear_helm_values"]; ok {
+				t.Error("clear_helm_values reached core, want it turned into helm_values null")
+			}
+		})
+	}
+}
+
+func TestCreateApplicationHelmValues(t *testing.T) {
+	helmArgs := `{"repo":"acme/api","branch":"main","head_sha":"abc123","source_type":"HELM",` +
+		`"helm_repos":[{"repo":"acme/chart","branch":"main"}]`
+	t.Run("helm object", func(t *testing.T) {
+		c, got := newAppServer(t, http.StatusCreated, `{"status":"created","data":{"id":"app-uuid-1"}}`)
+		args := helmArgs + `,"helm_values":{"postgres":{"enabled":false}}}`
+		if _, err := NewApplicationTool(c, "create_application").Execute(context.Background(), json.RawMessage(args)); err != nil {
+			t.Fatal(err)
+		}
+		projects := got.body["projects"].([]any)
+		code := projects[0].(map[string]any)
+		want := map[string]any{"postgres": map[string]any{"enabled": false}}
+		if !reflect.DeepEqual(code["helm_values"], want) {
+			t.Errorf("code repo helm_values = %v, want %v", code["helm_values"], want)
+		}
+		if _, ok := projects[1].(map[string]any)["helm_values"]; ok {
+			t.Error("chart repo got helm_values, want the code repo only")
+		}
+	})
+	t.Run("helm null is left out", func(t *testing.T) {
+		c, got := newAppServer(t, http.StatusCreated, `{"status":"created","data":{"id":"app-uuid-1"}}`)
+		if _, err := NewApplicationTool(c, "create_application").Execute(context.Background(), json.RawMessage(helmArgs+`,"helm_values":null}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := got.body["projects"].([]any)[0].(map[string]any)["helm_values"]; ok {
+			t.Error("helm_values sent for null on create, want it left out")
+		}
+	})
+	t.Run("compose refused", func(t *testing.T) {
+		c, got := newAppServer(t, http.StatusCreated, `{"status":"created","data":{"id":"app-uuid-1"}}`)
+		args := `{"repo":"acme/api","branch":"main","head_sha":"abc123","services":["web"],"helm_values":{"a":1}}`
+		_, err := NewApplicationTool(c, "create_application").Execute(context.Background(), json.RawMessage(args))
+		if err == nil || !strings.Contains(err.Error(), "only for source_type HELM") {
+			t.Fatalf("err = %v, want helm_values refused for Compose", err)
+		}
+		if got.method != "" {
+			t.Errorf("sent %s %s, want no request", got.method, got.path)
+		}
+	})
+	t.Run("helm array refused", func(t *testing.T) {
+		c, _ := newAppServer(t, http.StatusCreated, `{"status":"created","data":{"id":"app-uuid-1"}}`)
+		_, err := NewApplicationTool(c, "create_application").Execute(context.Background(), json.RawMessage(helmArgs+`,"helm_values":[]}`))
+		if err == nil || !strings.Contains(err.Error(), "must be a JSON object") {
+			t.Fatalf("err = %v, want helm_values refused", err)
+		}
+	})
+}
+
+func TestHelmValuesSchema(t *testing.T) {
+	props := func(name string) map[string]interface{} {
+		return applicationToolDefinitions[name].InputSchema.(map[string]interface{})["properties"].(map[string]interface{})
+	}
+	update := props("update_application")["projects"].(map[string]interface{})["items"].(map[string]interface{})["properties"].(map[string]interface{})
+	for name, field := range map[string]interface{}{
+		"create_application helm_values": props("create_application")["helm_values"],
+		"update_application helm_values": update["helm_values"],
+	} {
+		schema, ok := field.(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s missing", name)
+		}
+		// One plain type, as for routes: clearing has its own field
+		if schema["type"] != "object" {
+			t.Errorf("%s type = %v, want object", name, schema["type"])
+		}
+		desc, _ := schema["description"].(string)
+		for _, want := range []string{".shipyard/helm.yml", "image tags", `{"postgres": {"enabled": false}}`, "Not for secrets"} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("%s description lacks %q: %s", name, want, desc)
+			}
+		}
+	}
+	clear, ok := update["clear_helm_values"].(map[string]interface{})
+	if !ok || clear["type"] != "boolean" {
+		t.Errorf("update_application clear_helm_values = %v, want a boolean", update["clear_helm_values"])
+	}
+	if _, ok := props("plan_application")["helm_values"]; ok {
+		t.Error("plan_application takes no helm_values: it plans one repo")
 	}
 }
