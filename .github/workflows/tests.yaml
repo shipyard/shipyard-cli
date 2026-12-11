@@ -25,10 +25,15 @@ jobs:
           persist-credentials: false
 
       - name: Install gitleaks
+        # Pinned and checked against gitleaks_8.22.1_checksums.txt from the release.
         run: |
+          set -euo pipefail
           GITLEAKS_VERSION="8.22.1"
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin gitleaks
+          GITLEAKS_SHA256="2f92ab3b8e08319ac30836c32b90818e01519c3a4982771e4f45a7f5607872f7"
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C /usr/local/bin gitleaks
           gitleaks version
 
       - name: Run gitleaks scan
@@ -78,6 +83,7 @@ jobs:
       # Pinned and checked, so the schema check can't be skipped or swapped.
       - name: Install kubeconform
         run: |
+          set -euo pipefail
           KUBECONFORM_VERSION="0.7.0"
           KUBECONFORM_SHA256="c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3"
           curl -sSfL -o "$RUNNER_TEMP/kubeconform.tar.gz" \
