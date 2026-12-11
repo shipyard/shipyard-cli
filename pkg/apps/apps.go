@@ -177,6 +177,31 @@ type Project struct {
 	// HelmCodeRepo marks a Helm application's code repo, whose
 	// .shipyard/helm.yml configures it.
 	HelmCodeRepo bool
+	// UnmarkHelmCodeRepo sends helm_code_repo false on update, which makes the
+	// repo no longer a code repo. Ignored with HelmCodeRepo.
+	UnmarkHelmCodeRepo bool
+	// HelmValues is the app's Helm values override for this code repo, sent
+	// as helm_values: a JSON object, or the JSON null literal to clear it on
+	// update. Nil (omitted) leaves it alone. Core merges it above the repo's
+	// .shipyard/helm.yml values and below image tags.
+	HelmValues json.RawMessage
+}
+
+// CheckHelmValues reports whether raw is a helm_values core accepts: omitted
+// (nil), a JSON object, or null.
+func CheckHelmValues(raw json.RawMessage) error {
+	if raw == nil {
+		return nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if string(trimmed) == "null" {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(trimmed, &obj) != nil {
+		return fmt.Errorf("helm_values must be a JSON object, or null to clear it")
+	}
+	return nil
 }
 
 // appNameChars is core's rule for an app name: letters, digits, dashes,
@@ -308,6 +333,15 @@ func projectPayload(p Project, requireOwner bool) (map[string]any, error) {
 	}
 	if p.HelmCodeRepo {
 		out["helm_code_repo"] = true
+	} else if p.UnmarkHelmCodeRepo {
+		out["helm_code_repo"] = false
+	}
+	// nil leaves the override alone; null clears it
+	if p.HelmValues != nil {
+		if err := CheckHelmValues(p.HelmValues); err != nil {
+			return nil, err
+		}
+		out["helm_values"] = json.RawMessage(bytes.TrimSpace(p.HelmValues))
 	}
 	if len(p.Routes) > 0 {
 		labels := make(map[string]any, len(p.Routes))

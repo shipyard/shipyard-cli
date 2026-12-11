@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	stderrors "errors"
@@ -48,7 +49,9 @@ const helmNote = "Helm chart apps: source_type HELM, for a repo whose .shipyard/
 	"\"Helm chart environments aren't enabled for this organization\": contact Shipyard support). A Helm plan has helm (chart, values files, images, expose), repos (the code repo plus the " +
 	"chart or values repos the file reads, each with a branch) and infra (backingServices and terraform: the AWS " +
 	"emulator, preview databases (at most one postgres and one mysql) and the repo's Terraform, or null). The repos come from the branch's " +
-	".shipyard/helm.yml: have the user confirm each one, since the app builds from them. "
+	".shipyard/helm.yml: have the user confirm each one, since the app builds from them. When the file's dependsOn " +
+	"names other code repos, repos lists them with role code (and releases summarizes each file): create the app " +
+	"with code_repos, the planned repo first. "
 
 var applicationToolDefinitions = map[string]ToolDefinition{
 	"plan_application": {
@@ -78,6 +81,9 @@ var applicationToolDefinitions = map[string]ToolDefinition{
 			"For a Helm chart app (the plan's source_type HELM) pass source_type HELM, no services, routes, " +
 			"compose_filename or selected_profiles, and helm_repos: every entry of the plan's repos except the code " +
 			"repo, with its branch. Env items for a Helm app reach every container of the release: pass services []. " +
+			"helm_values (HELM only, optional) sets the app's values override for the code repo. A Helm app with several " +
+			"code repos (the plan's repos with role code) passes code_repos instead of repo, branch and helm_values: the " +
+			"planned repo first, each with its branch and optional helm_values. " +
 			untrustedPlanNote + bypassTokenNote + "Returns status created with the new app, or " + nextStepNote,
 		InputSchema: schemas.CreateApplicationSchema(),
 	},
@@ -91,6 +97,10 @@ var applicationToolDefinitions = map[string]ToolDefinition{
 			"from an earlier request is unfinished, and it can still replace what's deployed. Enabling a " +
 			"service whose enabled_by_default is false needs its profile in selected_profiles. It does not set env vars: " +
 			"use put_env_vars for runtime variables and the Shipyard dashboard for build args. " +
+			"For a Helm app's code repo, projects[].helm_values sets the app's values override for that repo, e.g. to " +
+			"turn off a database it bundles when another repo of the app provides one, and clear_helm_values removes it. " +
+			"projects[].helm_code_repo true adds or marks a Helm app's code repo (its own .shipyard/helm.yml and " +
+			"release); any true unmarks every code repo not sent with true, so list each code repo to keep with it. " +
 			bypassTokenNote + needsActionNote,
 		InputSchema: schemas.UpdateApplicationSchema(),
 	},
@@ -297,11 +307,68 @@ type helmRepoRef struct {
 // reads besides its code repo.
 const maxHelmRepos = 10
 
+// maxCodeRepos is core's cap on a Helm app's code repos: the planned one and at
+// most ten its dependsOn names.
+const maxCodeRepos = 1 + 10
+
+// codeRepoRef is one of a Helm app's code repos, each with its own
+// .shipyard/helm.yml and release.
+type codeRepoRef struct {
+	Repo       string          `json:"repo"`
+	Branch     string          `json:"branch"`
+	HelmValues json.RawMessage `json:"helm_values,omitempty"`
+}
+
+// withoutNull reads a JSON null as left out.
+func withoutNull(raw json.RawMessage) json.RawMessage {
+	if string(bytes.TrimSpace(raw)) == "null" {
+		return nil
+	}
+	return raw
+}
+
+// resolveCodeRepos checks code_repos and fills each bare repo name with the
+// first entry's owner. A null helm_values is left out: a new app has none.
+func resolveCodeRepos(tool string, refs []codeRepoRef) ([]codeRepoRef, error) {
+	if len(refs) > maxCodeRepos {
+		return nil, errors.ValidationError(tool, "code_repos", fmt.Sprintf("at most %d code_repos, got %d",
+			maxCodeRepos, len(refs)))
+	}
+	out := make([]codeRepoRef, len(refs))
+	owner := ""
+	for i, ref := range refs {
+		repo := strings.TrimSpace(ref.Repo)
+		if i > 0 && owner != "" && repo != "" && !strings.Contains(repo, "/") {
+			repo = owner + "/" + repo
+		}
+		if err := validateRepoBranch(tool, repo, ref.Branch); err != nil {
+			var mcpErr *errors.MCPError
+			if stderrors.As(err, &mcpErr) {
+				msg := mcpErr.Message
+				if i == 0 && repo != "" && !strings.Contains(repo, "/") {
+					msg += " (the first code repo needs its owner; later ones may be bare names under it)"
+				}
+				return nil, errors.ValidationError(tool, "code_repos", fmt.Sprintf("code_repos[%d]: %s", i, msg))
+			}
+			return nil, err
+		}
+		if i == 0 {
+			owner, _, _ = apps.SplitRepo(repo)
+		}
+		values := withoutNull(ref.HelmValues)
+		if err := apps.CheckHelmValues(values); err != nil {
+			return nil, errors.ValidationError(tool, "code_repos", fmt.Sprintf("code_repos[%d]: %v", i, err))
+		}
+		out[i] = codeRepoRef{Repo: repo, Branch: ref.Branch, HelmValues: values}
+	}
+	return out, nil
+}
+
 // helmCreateError refuses what a Helm chart app can't take: its chart, values
 // and exposed services come from .shipyard/helm.yml, not from compose
 // services, routes or profiles.
-func helmCreateError(tool, repo string, services []string, routes map[string]string, composeFilename string,
-	profiles []string, others []helmRepoRef) error {
+func helmCreateError(tool string, codeRepos []string, services []string, routes map[string]string,
+	composeFilename string, profiles []string, others []helmRepoRef) error {
 	// In a fixed order, so a request with several gets the same answer each time
 	for _, field := range []struct {
 		name string
@@ -326,7 +393,14 @@ func helmCreateError(tool, repo string, services []string, routes map[string]str
 		_, name, _ := apps.SplitRepo(full)
 		return strings.ToLower(name)
 	}
-	seen := map[string]bool{repoName(repo): true}
+	seen := make(map[string]bool, len(codeRepos)+len(others))
+	for i, code := range codeRepos {
+		if seen[repoName(code)] {
+			return errors.ValidationError(tool, "code_repos", fmt.Sprintf("code_repos[%d]: a repo named %q is "+
+				"already in the app (an earlier entry), and an app's repos need different names", i, repoName(code)))
+		}
+		seen[repoName(code)] = true
+	}
 	for i, other := range others {
 		if err := validateRepoBranch(tool, other.Repo, other.Branch); err != nil {
 			var mcpErr *errors.MCPError
@@ -337,7 +411,7 @@ func helmCreateError(tool, repo string, services []string, routes map[string]str
 		}
 		if seen[repoName(other.Repo)] {
 			return errors.ValidationError(tool, "helm_repos", fmt.Sprintf("helm_repos[%d]: a repo named %q is "+
-				"already in the app (repo or an earlier entry), and an app's repos need different names", i,
+				"already in the app (a code repo or an earlier entry), and an app's repos need different names", i,
 				repoName(other.Repo)))
 		}
 		seen[repoName(other.Repo)] = true
@@ -379,13 +453,40 @@ func (t *ApplicationTool) executeCreate(params json.RawMessage) (string, error) 
 		SelectedProfiles []string          `json:"selected_profiles,omitempty"`
 		SourceType       string            `json:"source_type,omitempty"`
 		HelmRepos        []helmRepoRef     `json:"helm_repos,omitempty"`
+		// HelmValues stays raw so the override reaches core as the agent wrote it
+		HelmValues json.RawMessage `json:"helm_values,omitempty"`
+		// CodeRepos replaces repo, branch and helm_values for a Helm app with
+		// several code repos
+		CodeRepos []codeRepoRef `json:"code_repos,omitempty"`
 	}
 	if err := json.Unmarshal(params, &toolParams); err != nil {
 		// A JSON error can quote the input, which may hold a value
 		return "", errors.ValidationError(t.name, "parameters", "arguments are not valid JSON for this tool")
 	}
-	if err := validateRepoBranch(t.name, toolParams.Repo, toolParams.Branch); err != nil {
-		return "", err
+	// A new app has no override to clear, so null is the same as leaving it out
+	helmValues := withoutNull(toolParams.HelmValues)
+	multi := len(toolParams.CodeRepos) > 0
+	var codeRepos []codeRepoRef
+	if multi {
+		if toolParams.Repo != "" || toolParams.Branch != "" || helmValues != nil {
+			return "", errors.ValidationError(t.name, "code_repos", "code_repos replaces repo, branch and helm_values: "+
+				"give each code repo, the planned one first, its own entry")
+		}
+		// Several code repos are only a Helm app's
+		if toolParams.SourceType == "" {
+			toolParams.SourceType = apps.SourceHelm
+		}
+		var err error
+		if codeRepos, err = resolveCodeRepos(t.name, toolParams.CodeRepos); err != nil {
+			return "", err
+		}
+		// The planned code repo: head_sha is its commit, and the default app name is its
+		toolParams.Repo, toolParams.Branch = codeRepos[0].Repo, codeRepos[0].Branch
+	} else {
+		if err := validateRepoBranch(t.name, toolParams.Repo, toolParams.Branch); err != nil {
+			return "", err
+		}
+		codeRepos = []codeRepoRef{{Repo: toolParams.Repo, Branch: toolParams.Branch, HelmValues: helmValues}}
 	}
 	// Without the plan's commit, core would build whatever the branch holds
 	// now, which may be code pushed after the user confirmed the plan
@@ -397,8 +498,15 @@ func (t *ApplicationTool) executeCreate(params json.RawMessage) (string, error) 
 		return "", err
 	}
 	helm := sourceType == apps.SourceHelm
+	if multi && !helm {
+		return "", errors.ValidationError(t.name, "code_repos", "code_repos is only for source_type HELM")
+	}
+	codeNames := make([]string, 0, len(codeRepos))
+	for _, code := range codeRepos {
+		codeNames = append(codeNames, code.Repo)
+	}
 	if helm {
-		if err := helmCreateError(t.name, toolParams.Repo, toolParams.Services, toolParams.Routes,
+		if err := helmCreateError(t.name, codeNames, toolParams.Services, toolParams.Routes,
 			toolParams.ComposeFilename, toolParams.SelectedProfiles, toolParams.HelmRepos); err != nil {
 			return "", err
 		}
@@ -420,6 +528,14 @@ func (t *ApplicationTool) executeCreate(params json.RawMessage) (string, error) 
 		}
 	} else if len(toolParams.HelmRepos) > 0 {
 		return "", errors.ValidationError(t.name, "helm_repos", "helm_repos is only for source_type HELM")
+	}
+	if helmValues != nil {
+		if !helm {
+			return "", errors.ValidationError(t.name, "helm_values", "helm_values is only for source_type HELM")
+		}
+		if err := apps.CheckHelmValues(helmValues); err != nil {
+			return "", errors.ValidationError(t.name, "helm_values", err.Error())
+		}
 	}
 	unfilled := ""
 	if !helm {
@@ -458,8 +574,14 @@ func (t *ApplicationTool) executeCreate(params json.RawMessage) (string, error) 
 		ComposeFilename:  toolParams.ComposeFilename,
 		SelectedProfiles: toolParams.SelectedProfiles,
 		HelmCodeRepo:     helm,
+		HelmValues:       codeRepos[0].HelmValues,
 	}
 	var others []apps.Project
+	// Code repos before the repos their files read, as core orders them
+	for _, code := range codeRepos[1:] {
+		others = append(others, apps.Project{Repo: code.Repo, Branch: code.Branch, HelmCodeRepo: true,
+			HelmValues: code.HelmValues})
+	}
 	for _, other := range toolParams.HelmRepos {
 		others = append(others, apps.Project{Repo: other.Repo, Branch: other.Branch})
 	}
@@ -491,6 +613,13 @@ func (t *ApplicationTool) executeUpdate(params json.RawMessage) (string, error) 
 			RemoveRoutes     []string          `json:"remove_routes,omitempty"`
 			ComposeFilename  string            `json:"compose_filename,omitempty"`
 			SelectedProfiles []string          `json:"selected_profiles,omitempty"`
+			// HelmValues is nil when omitted and the literal null when the
+			// agent sent null, which clears the override as ClearHelmValues
+			// does: the two differ
+			HelmValues      json.RawMessage `json:"helm_values,omitempty"`
+			ClearHelmValues bool            `json:"clear_helm_values,omitempty"`
+			// HelmCodeRepo is nil when omitted, which leaves the marking to core
+			HelmCodeRepo *bool `json:"helm_code_repo,omitempty"`
 		} `json:"projects,omitempty"`
 		RemoveRepos []string `json:"remove_repos,omitempty"`
 		// Env is read only to refuse it: core's PATCH ignores env vars, so
@@ -520,13 +649,27 @@ func (t *ApplicationTool) executeUpdate(params json.RawMessage) (string, error) 
 		if err := validation.ValidateBranchName(p.Branch); err != nil {
 			return "", errors.ValidationError(t.name, "projects", fmt.Sprintf("projects[%d]: %v", i, err))
 		}
+		helmValues := p.HelmValues
+		if p.ClearHelmValues {
+			if helmValues != nil && string(bytes.TrimSpace(helmValues)) != "null" {
+				return "", errors.ValidationError(t.name, "projects", fmt.Sprintf("projects[%d]: pass helm_values or "+
+					"clear_helm_values, not both", i))
+			}
+			helmValues = json.RawMessage("null")
+		}
+		if err := apps.CheckHelmValues(helmValues); err != nil {
+			return "", errors.ValidationError(t.name, "projects", fmt.Sprintf("projects[%d]: %v", i, err))
+		}
 		req.Projects = append(req.Projects, apps.Project{
-			Repo:             p.Repo,
-			Branch:           p.Branch,
-			Services:         p.Services,
-			Routes:           routeLabels(p.Routes, p.RemoveRoutes),
-			ComposeFilename:  p.ComposeFilename,
-			SelectedProfiles: p.SelectedProfiles,
+			Repo:               p.Repo,
+			Branch:             p.Branch,
+			Services:           p.Services,
+			Routes:             routeLabels(p.Routes, p.RemoveRoutes),
+			ComposeFilename:    p.ComposeFilename,
+			SelectedProfiles:   p.SelectedProfiles,
+			HelmValues:         helmValues,
+			HelmCodeRepo:       p.HelmCodeRepo != nil && *p.HelmCodeRepo,
+			UnmarkHelmCodeRepo: p.HelmCodeRepo != nil && !*p.HelmCodeRepo,
 		})
 	}
 	payload, err := apps.UpdatePayload(req)

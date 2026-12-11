@@ -350,3 +350,115 @@ func TestRedactOverlappingForms(t *testing.T) {
 		t.Errorf("RedactString = %q, leaks the rest of the credential", got)
 	}
 }
+
+// helm_values left out leaves the app's override alone, null clears it and an
+// object sets it, so the three must reach core as sent.
+func TestUpdatePayloadHelmValues(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		values  json.RawMessage
+		want    string
+		present bool
+	}{
+		{name: "omitted", values: nil, present: false},
+		{name: "null clears", values: json.RawMessage("null"), want: "null", present: true},
+		{name: "object", values: json.RawMessage(` {"postgres": {"enabled": false}} `), want: `{"postgres":{"enabled":false}}`, present: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload, err := UpdatePayload(UpdateRequest{Projects: []Project{{Repo: "api", HelmValues: tc.values}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body struct {
+				Projects []map[string]json.RawMessage `json:"projects"`
+			}
+			if err := json.Unmarshal(raw, &body); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := body.Projects[0]["helm_values"]
+			if ok != tc.present {
+				t.Fatalf("helm_values present = %v, want %v (body %s)", ok, tc.present, raw)
+			}
+			if !ok {
+				return
+			}
+			var gotV, wantV any
+			_ = json.Unmarshal(got, &gotV)
+			_ = json.Unmarshal([]byte(tc.want), &wantV)
+			if !reflect.DeepEqual(gotV, wantV) || (tc.want == "null" && string(got) != "null") {
+				t.Errorf("helm_values = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCreatePayloadHelmValues(t *testing.T) {
+	payload, err := CreatePayload(CreateRequest{
+		AppName:    "app",
+		SourceType: SourceHelm,
+		Project: Project{Repo: "acme/api", Branch: "main", HelmCodeRepo: true,
+			HelmValues: json.RawMessage(`{"postgres":{"enabled":false}}`)},
+		OtherProjects: []Project{{Repo: "acme/chart", Branch: "main"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(payload)
+	if !strings.Contains(string(raw), `"helm_values":{"postgres":{"enabled":false}}`) {
+		t.Errorf("body = %s, want the code repo's helm_values", raw)
+	}
+	if strings.Count(string(raw), "helm_values") != 1 {
+		t.Errorf("body = %s, want helm_values on the code repo only", raw)
+	}
+}
+
+func TestCheckHelmValues(t *testing.T) {
+	for _, ok := range []string{"", "null", " null ", "{}", `{"a":{"b":1}}`} {
+		var raw json.RawMessage
+		if ok != "" {
+			raw = json.RawMessage(ok)
+		}
+		if err := CheckHelmValues(raw); err != nil {
+			t.Errorf("CheckHelmValues(%q) = %v, want nil", ok, err)
+		}
+	}
+	for _, bad := range []string{"[]", `"x"`, "1", "true", "{", " "} {
+		if err := CheckHelmValues(json.RawMessage(bad)); err == nil {
+			t.Errorf("CheckHelmValues(%q) = nil, want an error", bad)
+		}
+		if _, err := UpdatePayload(UpdateRequest{Projects: []Project{{Repo: "api", HelmValues: json.RawMessage(bad)}}}); err == nil {
+			t.Errorf("UpdatePayload with helm_values %q = nil error", bad)
+		}
+	}
+}
+
+// helm_code_repo on update: true marks, false unmarks, unset sends nothing
+// (core then leaves the marking alone).
+func TestUpdatePayloadHelmCodeRepo(t *testing.T) {
+	payload, err := UpdatePayload(UpdateRequest{Projects: []Project{
+		{Repo: "acme/worker", Branch: "main", HelmCodeRepo: true},
+		{Repo: "api", UnmarkHelmCodeRepo: true},
+		{Repo: "web", Branch: "dev"},
+		{Repo: "both", HelmCodeRepo: true, UnmarkHelmCodeRepo: true},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects := payload["projects"].([]map[string]any)
+	for i, want := range []any{true, false, nil, true} {
+		got, ok := projects[i]["helm_code_repo"]
+		if want == nil {
+			if ok {
+				t.Errorf("projects[%d].helm_code_repo = %v, want it left out", i, got)
+			}
+			continue
+		}
+		if got != want {
+			t.Errorf("projects[%d].helm_code_repo = %v, want %v", i, got, want)
+		}
+	}
+}
