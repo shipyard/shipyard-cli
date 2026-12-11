@@ -68,3 +68,8 @@ brews:
     homepage: "https://shipyard.build"
     description: "A tool to manage Ephemeral Environments on the Shipyard platform"
     license: "Apache-2.0"
+
+    # Built with Go 1.27, which needs macOS 13: without this, brew upgrade on
+    # macOS 12 installs a binary that won't launch.
+    custom_block: |
+      depends_on macos: ">= :ventura"
