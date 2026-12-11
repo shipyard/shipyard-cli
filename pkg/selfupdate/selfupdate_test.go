@@ -303,6 +303,24 @@ func TestInstallDirectKeepsBinaryWhenNewOneDoesntRun(t *testing.T) {
 	}
 }
 
+// A trial run that times out isn't blamed on the OS version.
+func TestInstallDirectTrialRunTimeout(t *testing.T) {
+	f, srv := newFakeGitHub(t)
+	rel := releaseWithBinary(f, srv, "v1.10.0", []byte("new binary"), "")
+	in, exe := directInstaller(t, srv)
+	in.runCheck = func(context.Context, string) error {
+		return fmt.Errorf("shipyard --version didn't finish: %w", context.DeadlineExceeded)
+	}
+
+	_, err := in.Install(context.Background(), rel)
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "macOS") {
+		t.Fatalf("got %v, want a timeout without the macOS hint", err)
+	}
+	if got, _ := os.ReadFile(exe); string(got) != "old binary" {
+		t.Errorf("binary was replaced: %q", got)
+	}
+}
+
 func TestCheckRuns(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) string {

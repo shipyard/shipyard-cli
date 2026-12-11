@@ -179,7 +179,7 @@ write_sums "$good_sum" "$asset"
 # Current macOS ships sha256sum too, so the shasum fallback is forced with a
 # PATH that holds only what install.sh needs. The shasum wrapper logs its use.
 mkdir -p "${tmp}/nosha"
-for t in bash curl awk grep mktemp mkdir install mv rm uname cat chmod; do
+for t in bash curl awk grep mktemp mkdir install mv rm uname cat; do
     ln -sf "$(command -v "$t")" "${tmp}/nosha/${t}"
 done
 printf '#!/bin/sh\necho used >> %s/shasum.log\nexec %s "$@"\n' "$tmp" "$(command -v shasum)" > "${tmp}/nosha/shasum"
@@ -227,6 +227,20 @@ elif [[ "$(cat "${tmp}/keep/shipyard")" != old ]]; then
 else
     pass "refuses a binary that doesn't run"
 fi
+
+# The trial run uses the staged copy in the install dir, not the download in
+# the temp dir, which can be on a noexec /tmp. The binary logs where it ran
+# from and fails, as on a noexec mount, unless it's the staged copy.
+# shellcheck disable=SC2016 # $0 belongs to the fake binary
+printf '#!/bin/sh\necho "$0" >> %s/trial.log\ncase "${0##*/}" in .shipyard.new.*) ;; *) echo "noexec" >&2; exit 126 ;; esac\n' \
+    "$tmp" > "${release}/${asset}"
+write_sums "$(sha256 "${release}/${asset}")" "$asset"
+if run_install "${tmp}/staged" && grep -q "^${tmp}/staged/\.shipyard\.new\." "${tmp}/trial.log"; then
+    pass "tries the staged copy in the install dir"
+else
+    fail "tries the staged copy in the install dir"; cat "${tmp}/out" "${tmp}/trial.log" >&2
+fi
+
 cp "${tmp}/good-binary" "${release}/${asset}"
 write_sums "$good_sum" "$asset"
 

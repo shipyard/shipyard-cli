@@ -211,6 +211,10 @@ func (in *Installer) installDirect(ctx context.Context, rel *Release) error {
 		check = checkRuns
 	}
 	if err := check(ctx, tmp.Name()); err != nil {
+		// A cancelled or timed-out run says nothing about the OS version.
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("the %s binary's trial run didn't finish, so the current one was left in place: %w", rel.TagName, err)
+		}
 		msg := fmt.Sprintf("the %s binary doesn't run on this system, so the current one was left in place: %v", rel.TagName, err)
 		if runtime.GOOS == "darwin" {
 			msg += "\nShipyard releases built with Go 1.27 or later need macOS 13 Ventura or later."
@@ -229,6 +233,9 @@ func checkRuns(ctx context.Context, path string) error {
 	out, err := exec.CommandContext(ctx, path, "--version").CombinedOutput()
 	if err == nil {
 		return nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("%s --version didn't finish: %w", filepath.Base(path), ctxErr)
 	}
 	if detail := strings.TrimSpace(string(out)); detail != "" {
 		if len(detail) > 500 {

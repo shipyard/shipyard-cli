@@ -79,8 +79,9 @@ main() {
     # Releases after 1.13.1 are built with Go 1.27, which needs macOS 13. A
     # pinned SHIPYARD_VERSION may be an older release, so only the latest is
     # refused here; the trial run below catches any binary that can't start.
+    # SYSTEM_VERSION_COMPAT=1 makes sw_vers report 10.16 on any modern macOS.
     if [[ "$OS" == darwin && -z "${SHIPYARD_VERSION:-}" ]] && command -v sw_vers >/dev/null 2>&1; then
-        macos="$(sw_vers -productVersion)"
+        macos="$(SYSTEM_VERSION_COMPAT=0 sw_vers -productVersion)" || true
         if [[ "${macos%%.*}" =~ ^[0-9]+$ ]] && (( ${macos%%.*} < 13 )); then
             echo "The latest shipyard needs macOS 13 Ventura or later; this Mac runs macOS ${macos}." >&2
             echo "1.13.1 is the last release that runs on macOS 12. To install it:" >&2
@@ -102,17 +103,6 @@ main() {
         "${RELEASES_URL}/download/v${VERSION}/checksums.txt"
     verify_download "${workdir}/shipyard" "$ASSET" "${workdir}/checksums.txt"
 
-    # A verified binary can still fail to start on this OS version; don't
-    # replace a working install with it.
-    chmod +x "${workdir}/shipyard"
-    if ! "${workdir}/shipyard" --version >/dev/null 2>&1; then
-        echo "shipyard ${VERSION} doesn't run on this system; not installing." >&2
-        if [[ "$OS" == darwin ]]; then
-            echo "Releases after 1.13.1 need macOS 13 Ventura or later." >&2
-        fi
-        exit 1
-    fi
-
     # Create the install dir if it's missing, and use sudo only when we can't
     # create or write it ourselves. install(1) sets the mode regardless of
     # umask and, under sudo, makes the binary root-owned, so a later
@@ -128,6 +118,24 @@ main() {
     staged="${install_dir}/.shipyard.new.$$"
     trap 'rm -rf "$workdir"; if [[ -e "$staged" ]]; then $as_root rm -f "$staged"; fi' EXIT
     $as_root install -m 0755 "${workdir}/shipyard" "$staged"
+    # A verified binary can still fail to start on this OS version; don't
+    # replace a working install with it. The staged copy is tried, not the
+    # one in the temp dir, which may be on a noexec /tmp.
+    if [[ -x "$staged" ]]; then
+        trial=$("$staged" --version 2>&1) && trial_rc=0 || trial_rc=$?
+    else
+        trial=$($as_root "$staged" --version 2>&1) && trial_rc=0 || trial_rc=$?
+    fi
+    if (( trial_rc != 0 )); then
+        echo "shipyard ${VERSION} doesn't run on this system (exit ${trial_rc}); not installing." >&2
+        if [[ -n "$trial" ]]; then
+            echo "$trial" >&2
+        fi
+        if [[ "$OS" == darwin ]]; then
+            echo "Releases after 1.13.1 need macOS 13 Ventura or later." >&2
+        fi
+        exit 1
+    fi
     $as_root mv -f "$staged" "$target"
     case ":${PATH}:" in
         *":${install_dir}:"*) ;;
