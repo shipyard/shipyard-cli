@@ -56,7 +56,8 @@ func helmValuesSchema(update bool) map[string]interface{} {
 		"value. Not for secrets: values are stored and returned in plain text, so use env vars for them"
 	if update {
 		description += ". Replaces the app's current override for the repo whole; omit it to keep the current one, " +
-			"or use clear_helm_values to remove it"
+			"or use clear_helm_values to remove it. New PR environments copy it when they're created; open ones " +
+			"keep the values they started with"
 	} else {
 		description += ". Applies to this code repo only, not to helm_repos"
 	}
