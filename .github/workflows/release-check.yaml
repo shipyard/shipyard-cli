@@ -36,6 +36,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Read the toolchain pinned in release.yaml
         run: yq '.env | to_entries | .[] | .key + "=" + .value' .github/workflows/release.yaml >> "$GITHUB_ENV"

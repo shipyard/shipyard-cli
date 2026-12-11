@@ -6,6 +6,9 @@ Using an AI assistant? The CLI includes an MCP server: see [Use Shipyard from an
 
 ## Installation
 
+Releases are built for Linux, macOS and Windows on amd64 and arm64. macOS needs 13 Ventura or later; 1.13.1 is the last
+release that runs on macOS 12 (`curl https://www.shipyard.sh/install.sh | SHIPYARD_VERSION=1.13.1 bash`).
+
 - **Linux and macOS**
     ```
     curl https://www.shipyard.sh/install.sh | bash
@@ -60,19 +63,19 @@ released again under the same tag, its withdrawn binaries still pass. To pin the
 
 Releases after 1.10.0 are reproducible: building the release tag again, with the same Go and GoReleaser versions,
 gives byte-identical binaries in any directory. The versions are `GO_VERSION` and `GORELEASER_VERSION` in that tag's
-`.github/workflows/release.yaml`. With that GoReleaser installed, and `GO_VERSION` in place of `1.26.11` below
+`.github/workflows/release.yaml`. With that GoReleaser installed, and `GO_VERSION` in place of `1.27.5` below
 (`GOTOOLCHAIN` makes Go use exactly that version, downloading it if needed, and `GOFLAGS=` drops any of your own
 build flags):
 
 ```bash
 git clone https://github.com/shipyard/shipyard-cli && cd shipyard-cli
 git checkout vX.Y.Z
-GOTOOLCHAIN=go1.26.11 GOFLAGS= goreleaser release --clean --skip=publish,sbom
+GOTOOLCHAIN=go1.27.5 GOFLAGS= goreleaser release --clean --skip=publish,sbom
 grep " shipyard-linux-amd64$" dist/checksums.txt
 ```
 
 The digest should match the same line in the release's `checksums.txt`. If it doesn't, check your Go and GoReleaser
-versions (`GOTOOLCHAIN=go1.26.11 go version`, `goreleaser --version`) before suspecting the release. The release
+versions (`GOTOOLCHAIN=go1.27.5 go version`, `goreleaser --version`) before suspecting the release. The release
 workflow checks this on every release commit before it builds the release (`scripts/check-reproducible.sh`). SBOMs
 aren't reproducible: they record when they were generated. Their entry for the CLI's own module shows the version
 `(devel)`, because the build leaves out Go's VCS stamp; `shipyard --version` prints the release version.
@@ -85,8 +88,9 @@ shipyard upgrade
 
 `shipyard update` does the same thing. It installs the latest release and shows its release notes. A Homebrew install
 is upgraded with `brew upgrade shipyard`; any other install downloads the release binary, verifies it against the
-release's `checksums.txt`, and replaces the running binary. If that binary is in a directory you can't write to, such as
-`/usr/local/bin`, run `sudo shipyard upgrade`.
+release's `checksums.txt`, checks that it runs on this system (`--version`), and replaces the running binary. A
+release that can't run here, such as one that needs a newer macOS, is refused and the current binary is left in place.
+If the binary is in a directory you can't write to, such as `/usr/local/bin`, run `sudo shipyard upgrade`.
 
 Add `--prerelease` to include pre-releases, or `--force` to reinstall the current release (for a Homebrew install, use
 `brew reinstall shipyard` instead).

@@ -70,7 +70,13 @@ type Installer struct {
 	Brew func(ctx context.Context, out io.Writer, args ...string) error
 	// BrewVersion returns the version of shipyard Homebrew has installed.
 	BrewVersion func(ctx context.Context) (string, error)
+	// runCheck tries the downloaded binary before it replaces the running one;
+	// nil means checkRuns. Tests replace it where they can't build a real binary.
+	runCheck func(ctx context.Context, path string) error
 }
+
+// runCheckTimeout bounds the trial run of a downloaded binary.
+const runCheckTimeout = 30 * time.Second
 
 // downloadTimeout bounds a whole binary download, so a stalled connection
 // can't hang the command the user actually ran.
@@ -172,7 +178,12 @@ func (in *Installer) installDirect(ctx context.Context, rel *Release) error {
 	// file busy") and can get the next launch killed on macOS, whose kernel
 	// caches the old code signature.
 	dir := filepath.Dir(in.Exe)
-	tmp, err := os.CreateTemp(dir, ".shipyard-upgrade-*")
+	// Windows only runs files with an executable extension.
+	pattern := ".shipyard-upgrade-*"
+	if runtime.GOOS == "windows" {
+		pattern += ".exe"
+	}
+	tmp, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return permissionHint(fmt.Errorf("could not write to %s: %w", dir, err))
 	}
@@ -192,7 +203,47 @@ func (in *Installer) installDirect(ctx context.Context, rel *Release) error {
 	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
 		return err
 	}
+	// A verified download can still fail to start here, e.g. a release built
+	// with a Go that needs a newer OS. Replacing the binary anyway would leave
+	// a CLI that can't run, not even to upgrade or downgrade itself.
+	check := in.runCheck
+	if check == nil {
+		check = checkRuns
+	}
+	if err := check(ctx, tmp.Name()); err != nil {
+		// A cancelled or timed-out run says nothing about the OS version.
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("the %s binary's trial run didn't finish, so the current one was left in place: %w", rel.TagName, err)
+		}
+		msg := fmt.Sprintf("the %s binary doesn't run on this system, so the current one was left in place: %v", rel.TagName, err)
+		if runtime.GOOS == "darwin" {
+			msg += "\nShipyard releases built with Go 1.27 or later need macOS 13 Ventura or later."
+		}
+		return errors.New(msg)
+	}
 	return permissionHint(replace(in.Exe, tmp.Name()))
+}
+
+// checkRuns runs the binary at path with --version, which prints the version
+// and exits before the CLI reads its config, checks for updates or touches the
+// network.
+func checkRuns(ctx context.Context, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, runCheckTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, "--version").CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("%s --version didn't finish: %w", filepath.Base(path), ctxErr)
+	}
+	if detail := strings.TrimSpace(string(out)); detail != "" {
+		if len(detail) > 500 {
+			detail = detail[:500] + "..."
+		}
+		return fmt.Errorf("%w: %s", err, detail)
+	}
+	return err
 }
 
 // checksum finds name's SHA-256 in the release's checksums.txt.

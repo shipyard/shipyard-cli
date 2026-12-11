@@ -213,16 +213,27 @@ func directInstaller(t *testing.T, srv *httptest.Server) (*Installer, string) {
 	return &Installer{HTTP: srv.Client(), Out: io.Discard, Exe: exe, Method: MethodDirect}, exe
 }
 
+// runnableBinary is a release binary that passes the trial run: a script that
+// exits 0. Windows can't run a script as an .exe, so there the trial run is
+// stubbed to pass and checkRuns is tested on its own.
+func runnableBinary(in *Installer) []byte {
+	if runtime.GOOS == "windows" {
+		in.runCheck = func(context.Context, string) error { return nil }
+	}
+	return []byte("#!/bin/sh\nexit 0\n")
+}
+
 func TestInstallDirectReplacesBinary(t *testing.T) {
 	f, srv := newFakeGitHub(t)
-	rel := releaseWithBinary(f, srv, "v1.10.0", []byte("new binary"), "")
 	in, exe := directInstaller(t, srv)
+	body := runnableBinary(in)
+	rel := releaseWithBinary(f, srv, "v1.10.0", body, "")
 
 	if installed, err := in.Install(context.Background(), rel); err != nil || installed != "1.10.0" {
 		t.Fatalf("installed %q, err %v", installed, err)
 	}
 	got, _ := os.ReadFile(exe)
-	if string(got) != "new binary" {
+	if string(got) != string(body) {
 		t.Errorf("binary is %q", got)
 	}
 	if runtime.GOOS != "windows" {
@@ -259,6 +270,78 @@ func TestInstallDirectRejectsChecksumMismatch(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Dir(exe))
 	if len(entries) != 1 {
 		t.Errorf("left files behind: %v", entries)
+	}
+}
+
+// A download that matches its checksum but can't run here, such as a release
+// built for a newer OS, must not replace the working binary.
+func TestInstallDirectKeepsBinaryWhenNewOneDoesntRun(t *testing.T) {
+	bodies := map[string][]byte{"not an executable": []byte("new binary")}
+	if runtime.GOOS != "windows" {
+		bodies["exits non-zero"] = []byte("#!/bin/sh\necho 'needs a newer OS' >&2\nexit 1\n")
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			f, srv := newFakeGitHub(t)
+			rel := releaseWithBinary(f, srv, "v1.10.0", body, "")
+			in, exe := directInstaller(t, srv)
+
+			_, err := in.Install(context.Background(), rel)
+			if err == nil || !strings.Contains(err.Error(), "doesn't run on this system") {
+				t.Fatalf("got %v, want a refusal", err)
+			}
+			if runtime.GOOS == "darwin" && !strings.Contains(err.Error(), "macOS 13") {
+				t.Errorf("error doesn't mention the macOS minimum: %v", err)
+			}
+			if got, _ := os.ReadFile(exe); string(got) != "old binary" {
+				t.Errorf("binary was replaced: %q", got)
+			}
+			if entries, _ := os.ReadDir(filepath.Dir(exe)); len(entries) != 1 {
+				t.Errorf("left files behind: %v", entries)
+			}
+		})
+	}
+}
+
+// A trial run that times out isn't blamed on the OS version.
+func TestInstallDirectTrialRunTimeout(t *testing.T) {
+	f, srv := newFakeGitHub(t)
+	rel := releaseWithBinary(f, srv, "v1.10.0", []byte("new binary"), "")
+	in, exe := directInstaller(t, srv)
+	in.runCheck = func(context.Context, string) error {
+		return fmt.Errorf("shipyard --version didn't finish: %w", context.DeadlineExceeded)
+	}
+
+	_, err := in.Install(context.Background(), rel)
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "macOS") {
+		t.Fatalf("got %v, want a timeout without the macOS hint", err)
+	}
+	if got, _ := os.ReadFile(exe); string(got) != "old binary" {
+		t.Errorf("binary was replaced: %q", got)
+	}
+}
+
+func TestCheckRuns(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if err := checkRuns(context.Background(), write("garbage.exe", "not an executable")); err == nil {
+		t.Error("a file that isn't an executable passed")
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if err := checkRuns(context.Background(), write("ok", "#!/bin/sh\n[ \"$1\" = --version ] || exit 3\necho shipyard version v9.9.9\n")); err != nil {
+		t.Errorf("a binary that runs failed: %v", err)
+	}
+	err := checkRuns(context.Background(), write("fails", "#!/bin/sh\necho 'needs a newer OS' >&2\nexit 1\n"))
+	if err == nil || !strings.Contains(err.Error(), "needs a newer OS") {
+		t.Errorf("got %v, want the binary's own error", err)
 	}
 }
 

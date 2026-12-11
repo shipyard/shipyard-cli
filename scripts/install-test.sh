@@ -212,6 +212,48 @@ expect_refusal "ignores an inherited OS variable" "Platform not supported" "${tm
 expect_refusal "ignores an inherited ARCH variable" "Platform not supported" "${tmp}/archenv" \
     PATH="${tmp}/shim:${PATH}" ARCH=amd64
 
+# A verified binary that can't start here (e.g. built for a newer macOS) is
+# refused, and the install it would replace is left alone.
+mkdir -p "${tmp}/keep" && printf 'old\n' > "${tmp}/keep/shipyard"
+cp "${release}/${asset}" "${tmp}/good-binary"
+printf '#!/bin/sh\nexit 1\n' > "${release}/${asset}"
+write_sums "$(sha256 "${release}/${asset}")" "$asset"
+if run_install "${tmp}/keep"; then
+    fail "refuses a binary that doesn't run: install.sh succeeded"
+elif ! grep -qF "doesn't run on this system" "${tmp}/out"; then
+    fail "refuses a binary that doesn't run: missing message"; cat "${tmp}/out" >&2
+elif [[ "$(cat "${tmp}/keep/shipyard")" != old ]]; then
+    fail "refuses a binary that doesn't run: the existing install was replaced"
+else
+    pass "refuses a binary that doesn't run"
+fi
+
+# The trial run uses the staged copy in the install dir, not the download in
+# the temp dir, which can be on a noexec /tmp. The binary logs where it ran
+# from and fails, as on a noexec mount, unless it's the staged copy.
+# shellcheck disable=SC2016 # $0 belongs to the fake binary
+printf '#!/bin/sh\necho "$0" >> %s/trial.log\ncase "${0##*/}" in .shipyard.new.*) ;; *) echo "noexec" >&2; exit 126 ;; esac\n' \
+    "$tmp" > "${release}/${asset}"
+write_sums "$(sha256 "${release}/${asset}")" "$asset"
+if run_install "${tmp}/staged" && grep -q "^${tmp}/staged/\.shipyard\.new\." "${tmp}/trial.log"; then
+    pass "tries the staged copy in the install dir"
+else
+    fail "tries the staged copy in the install dir"; cat "${tmp}/out" "${tmp}/trial.log" >&2
+fi
+
+cp "${tmp}/good-binary" "${release}/${asset}"
+write_sums "$good_sum" "$asset"
+
+# The latest release needs macOS 13; older Macs are pointed at 1.13.1 before
+# anything is downloaded. A pinned version is left to the trial run.
+mkdir -p "${tmp}/macshim"
+# shellcheck disable=SC2016 # $1 and $@ belong to the shim
+printf '#!/bin/sh\nif [ "$1" = -s ]; then echo Darwin; else exec %s "$@"; fi\n' "$real_uname" > "${tmp}/macshim/uname"
+printf '#!/bin/sh\necho 12.7.6\n' > "${tmp}/macshim/sw_vers"
+chmod +x "${tmp}/macshim/uname" "${tmp}/macshim/sw_vers"
+expect_refusal "points macOS 12 at the last release that supports it" "SHIPYARD_VERSION=1.13.1" "${tmp}/monterey" \
+    PATH="${tmp}/macshim:${PATH}" SHIPYARD_VERSION=
+
 if (( failures > 0 )); then
     echo "${failures} install.sh test(s) failed" >&2
     exit 1

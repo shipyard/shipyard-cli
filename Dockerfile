@@ -1,5 +1,6 @@
-# Matches the go directive in go.mod: the image sets GOTOOLCHAIN=local, so an older Go fails
-FROM golang:1.26 AS build
+# The image sets GOTOOLCHAIN=local, so it must be at least go.mod's go directive. Same Go as
+# GO_VERSION in .github/workflows/release.yaml, pinned by digest (the multi-arch index).
+FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
 
 WORKDIR /app
 
