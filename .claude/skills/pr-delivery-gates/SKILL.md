@@ -46,8 +46,8 @@ the same time as this PR, not after merge.
 | shipyardbuild/nautilus | `make test` (lint + unit), `make test.functional` | `testing.B` | OpenTelemetry metrics to Google Cloud Monitoring, Prometheus client, Sentry | build and deploy errors users read |
 | shipyardbuild/provisionator | `make test` | `testing.B` | OpenTelemetry metrics to Google Cloud Monitoring | cluster setup steps and errors |
 | shipyardbuild/autoscaler | `make test.unit`, `test.integration`, `test.load` | `testing.B` | logs | none directly |
-| shipyardbuild/protos | `buf lint` and `buf breaking` | N/A | N/A | API fields other repos expose |
-| shipyardbuild/webhooks | none yet: the first PR that changes a script adds tests | N/A | logs | none directly |
+| shipyardbuild/protos | no CI: `make` (`buf generate`) must succeed, and the consuming repos' tests pass on the new pin | N/A | N/A | API fields other repos expose |
+| shipyardbuild/webhooks | `python -m unittest discover -s tests` (handlers with celery, GCS and click stubbed), `ci/smoke-test.sh` | N/A | logs | none directly |
 | shipyardbuild/tugboat | `make test.local` | N/A unless config generation grows with input | Grafana dashboards in `grafana/` | environment URLs, proxy errors |
 
 ## Gate 1: before/after diagrams
