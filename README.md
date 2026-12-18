@@ -378,6 +378,26 @@ Available flags:
 | follow | Follow the logs output        | boolean | false         |
 | tail   | # of recent log lines to show | int     | 3000          |
 
+### Cluster access for exec, logs, port-forward and Telepresence
+
+These commands need CLI v1.4.0 or later: each run fetches fresh, short-lived credentials for the environment's
+cluster from Shipyard. Check your version with `shipyard --version` and update with `shipyard upgrade` (see
+[Upgrading](#upgrading)).
+
+`exec` and `port-forward` connect over WebSockets and fall back to SPDY when the cluster or a proxy in between
+can't use them. If a network in between breaks WebSocket connections, set `SHIPYARD_KUBE_WEBSOCKETS=false` to use
+SPDY only.
+
+When Shipyard refuses a request, the error says why and what to do next:
+
+| Error | What to do |
+|-------|------------|
+| Shipyard denied this request | Check you can still open the environment. Port forwarding may be off for your org: ask an org admin. |
+| Shipyard kube token refused | Run the command again. If it keeps failing, run `shipyard login`. |
+| The environment moved | Run the command again. |
+| Too many open sessions | Close other `exec`, `logs` or `port-forward` sessions to the environment. |
+| Shipyard can't check access / the cluster can't be reached | Try again in a minute. |
+
 ## Work with volumes
 
 ### List all volumes in an environment
