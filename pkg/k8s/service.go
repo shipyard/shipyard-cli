@@ -23,7 +23,6 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/portforward"
 	"k8s.io/client-go/tools/remotecommand"
-	"k8s.io/client-go/transport/spdy"
 	utilexec "k8s.io/client-go/util/exec"
 
 	"github.com/shipyard/shipyard-cli/pkg/client"
@@ -46,7 +45,8 @@ type Service struct {
 }
 
 // New connects to the pod of svc, a service of environment id.
-func New(c client.Client, id string, svc *types.Service) (*Service, error) {
+func New(c client.Client, id string, svc *types.Service) (_ *Service, err error) {
+	defer func() { err = explainAccessError(err) }()
 	s, err := connect(c, id)
 	if err != nil {
 		return nil, err
@@ -260,7 +260,8 @@ func (c *Service) use(ctx context.Context, svc *types.Service) error {
 	return nil
 }
 
-func (c *Service) Exec(args []string, input *InputActivity) error {
+func (c *Service) Exec(args []string, input *InputActivity) (err error) {
+	defer func() { err = explainAccessError(err) }()
 	req := c.clientSet.CoreV1().RESTClient().Post().Resource("pods").Name(c.pod).
 		Namespace(c.namespace).SubResource("exec")
 	option := &v1.PodExecOptions{
@@ -273,7 +274,7 @@ func (c *Service) Exec(args []string, input *InputActivity) error {
 	}
 
 	req.VersionedParams(option, scheme.ParameterCodec)
-	exec, err := remotecommand.NewSPDYExecutor(c.restConfig, "POST", req.URL())
+	exec, err := newExecutor(c.restConfig, req.URL())
 	if err != nil {
 		return err
 	}
@@ -313,7 +314,8 @@ type ExecOutput struct {
 //
 // maxBytes caps each stream; zero or less means no cap. Cap what you hand to a
 // model: `cat` on a large file otherwise fills its context with one tool result.
-func (c *Service) ExecCapture(ctx context.Context, args []string, maxBytes int) (ExecOutput, error) {
+func (c *Service) ExecCapture(ctx context.Context, args []string, maxBytes int) (_ ExecOutput, err error) {
+	defer func() { err = explainAccessError(err) }()
 	req := c.clientSet.CoreV1().RESTClient().Post().Resource("pods").Name(c.pod).
 		Namespace(c.namespace).SubResource("exec")
 	option := &v1.PodExecOptions{
@@ -326,7 +328,7 @@ func (c *Service) ExecCapture(ctx context.Context, args []string, maxBytes int) 
 	}
 
 	req.VersionedParams(option, scheme.ParameterCodec)
-	executor, err := remotecommand.NewSPDYExecutor(c.restConfig, "POST", req.URL())
+	executor, err := newExecutor(c.restConfig, req.URL())
 	if err != nil {
 		return ExecOutput{}, err
 	}
@@ -432,7 +434,8 @@ func (w *cappedBuffer) Write(p []byte) (int, error) {
 	return w.buf.Write(p)
 }
 
-func (c *Service) Logs(follow bool, tail int64) error {
+func (c *Service) Logs(follow bool, tail int64) (err error) {
+	defer func() { err = explainAccessError(err) }()
 	opts := v1.PodLogOptions{
 		Container: c.container,
 		Follow:    follow,
@@ -472,7 +475,8 @@ func (c *Service) Logs(follow bool, tail int64) error {
 
 // GetLogsAsString returns logs as a string instead of printing them
 // This is used by the MCP logs service to capture log output
-func (c *Service) GetLogsAsString(follow bool, tail int64) (string, error) {
+func (c *Service) GetLogsAsString(follow bool, tail int64) (_ string, err error) {
+	defer func() { err = explainAccessError(err) }()
 	return c.logsAsString(v1.PodLogOptions{
 		Container: c.container,
 		Follow:    follow,
@@ -497,17 +501,16 @@ func (c *Service) logsAsString(opts v1.PodLogOptions) (string, error) {
 	return buf.String(), nil
 }
 
-func (c *Service) PortForward(ports []string) error {
-	roundTripper, upgrader, err := spdy.RoundTripperFor(c.restConfig)
-	if err != nil {
-		return err
-	}
-
+func (c *Service) PortForward(ports []string) (err error) {
+	defer func() { err = explainAccessError(err) }()
 	host := strings.TrimPrefix(c.restConfig.Host, "https://")
 	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/portforward", c.namespace, c.pod)
 	serverURL := url.URL{Scheme: "https", Host: host, Path: path}
 
-	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: roundTripper}, http.MethodPost, &serverURL)
+	dialer, err := newPortForwardDialer(c.restConfig, &serverURL)
+	if err != nil {
+		return err
+	}
 	stopChan, readyChan := make(chan struct{}, 1), make(chan struct{}, 1)
 	out, errOut := new(bytes.Buffer), new(bytes.Buffer)
 
@@ -713,7 +716,8 @@ func statusState(pod string, status v1.ContainerStatus, init bool) ContainerStat
 }
 
 // GetPreviousLogsAsString returns the logs of the container's previous run, the one that crashed.
-func (c *Service) GetPreviousLogsAsString(tail int64) (string, error) {
+func (c *Service) GetPreviousLogsAsString(tail int64) (_ string, err error) {
+	defer func() { err = explainAccessError(err) }()
 	return c.logsAsString(v1.PodLogOptions{
 		Container: c.container,
 		Previous:  true,
