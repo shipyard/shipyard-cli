@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"errors"
+	"os"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -19,6 +20,8 @@ func NewExecCmd(c client.Client) *cobra.Command {
 		Short:   "Execute a command in a service in an environment",
 		Long: `Execute any command with any arguments and flags in a given service.
 You can also run interactive commands, like shells, without passing anything special to exec.
+Piped or redirected input goes to the command without a terminal, as with kubectl exec -i:
+the command reads it to the end, and shipyard exits with the command's exit code.
 
 The session keeps the environment from being stopped as idle only while you type in it, for up to 12 hours.
 
@@ -26,6 +29,7 @@ Pass any command arguments after a double slash.
 
 shipyard exec --env 123 --service web -- ls -l -a
 shipyard exec --env 123 --service web -- bash
+shipyard exec --env 123 --service db -- psql < dump.sql
 
 The service is a Compose service, a Helm chart workload (its full name, or the
 part after the release prefix, such as "web" for "myrelease-web"), or a backing
@@ -65,7 +69,13 @@ func handleExecCmd(c client.Client, args []string) error {
 
 	var input k8s.InputActivity
 	stop := k8s.StartInputHeartbeat(context.Background(), c, id, k8s.ActivitySourceExec, k8s.ActivityHeartbeatInterval, &input)
-	defer stop()
+	err = k.Exec(args, &input)
+	stop()
 
-	return k.Exec(args, &input)
+	// A piped command that exited non-zero: exit with its code, as a shell does.
+	var exitErr *k8s.ExitError
+	if errors.As(err, &exitErr) {
+		os.Exit(exitErr.Code)
+	}
+	return err
 }
