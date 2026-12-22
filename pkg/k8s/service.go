@@ -260,38 +260,72 @@ func (c *Service) use(ctx context.Context, svc *types.Service) error {
 	return nil
 }
 
+// Exec runs a command in the service's pod with this process's stdin, stdout
+// and stderr. With stdin on a terminal it is an interactive session: a TTY in
+// the pod and the local terminal in raw mode. With stdin piped or redirected it
+// runs as `kubectl exec -i` does: no TTY, so the command reads the input to its
+// end and sees EOF, stdout and stderr stay apart, and a non-zero exit comes
+// back as an *ExitError with the command's code.
 func (c *Service) Exec(args []string, input *InputActivity) (err error) {
 	defer func() { err = explainAccessError(err) }()
+	in := streams.NewIn(os.Stdin)
+	tty := in.IsTerminal()
+
 	req := c.clientSet.CoreV1().RESTClient().Post().Resource("pods").Name(c.pod).
 		Namespace(c.namespace).SubResource("exec")
-	option := &v1.PodExecOptions{
-		Container: c.container,
-		Command:   args,
-		Stdin:     true,
-		Stdout:    true,
-		Stderr:    true,
-		TTY:       true,
-	}
-
-	req.VersionedParams(option, scheme.ParameterCodec)
+	req.VersionedParams(execOptions(c.container, args, tty), scheme.ParameterCodec)
 	exec, err := newExecutor(c.restConfig, req.URL())
 	if err != nil {
 		return err
 	}
 
-	in := streams.NewIn(os.Stdin)
-	if err := in.SetRawTerminal(); err != nil {
-		return err
+	if tty {
+		if err := in.SetRawTerminal(); err != nil {
+			return err
+		}
+		defer in.RestoreTerminal()
 	}
-	defer in.RestoreTerminal()
 
 	// No deadline: an interactive session lasts as long as the user wants it.
-	return exec.StreamWithContext(context.Background(), remotecommand.StreamOptions{
-		Stdin:             input.Reader(in),
-		Stdout:            os.Stdout,
-		Stderr:            os.Stderr,
-		TerminalSizeQueue: &fixedTerminalSizeQueue{},
-	})
+	return execResult(exec.StreamWithContext(context.Background(),
+		streamOptions(input.Reader(in), os.Stdout, os.Stderr, tty)), tty)
+}
+
+func execOptions(container string, args []string, tty bool) *v1.PodExecOptions {
+	return &v1.PodExecOptions{
+		Container: container,
+		Command:   args,
+		Stdin:     true,
+		Stdout:    true,
+		Stderr:    true,
+		TTY:       tty,
+	}
+}
+
+func streamOptions(stdin io.Reader, stdout, stderr io.Writer, tty bool) remotecommand.StreamOptions {
+	opts := remotecommand.StreamOptions{Stdin: stdin, Stdout: stdout, Stderr: stderr}
+	if tty {
+		opts.TerminalSizeQueue = &fixedTerminalSizeQueue{}
+	}
+	return opts
+}
+
+// ExitError is a piped exec whose command exited non-zero. The CLI exits with
+// Code and prints nothing more, so a script sees the command's own status.
+type ExitError struct{ Code int }
+
+func (e *ExitError) Error() string {
+	return fmt.Sprintf("command terminated with exit code %d", e.Code)
+}
+
+// execResult turns a piped exec's non-zero exit into an *ExitError. An
+// interactive session's error is returned as it was.
+func execResult(err error, tty bool) error {
+	var exitErr utilexec.CodeExitError
+	if !tty && errors.As(err, &exitErr) {
+		return &ExitError{Code: exitErr.Code}
+	}
+	return err
 }
 
 // ExecOutput is what a non-interactive command wrote before it finished.
