@@ -10,7 +10,7 @@ func NewHostedTool(c client.Client, name string) Tool {
 	}
 	switch name {
 	case "plan_application", "create_application", "update_application":
-		return NewApplicationTool(c, name)
+		return newHostedApplicationTool(c, name)
 	case "get_environments", "get_environment":
 		return NewEnvironmentTool(c, name)
 	case "get_build_history", "get_failure_details", "get_build_logs":
