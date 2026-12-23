@@ -23,12 +23,25 @@ import (
 const needsActionNote = "If the result has status needs_action, tell the user next_step.message " +
 	"(and next_step.url, if any) and stop: do not retry until they have acted on it. "
 
+// Where to send an agent for env vars. The local server offers put_env_vars;
+// the hosted server doesn't, so its copy of these tools names the dashboard
+// instead (hostedEnvText). OpenAI's plugin review refuses a description that
+// names a tool the server doesn't offer.
+const (
+	existingAppEnvLocal = "put_env_vars for runtime env vars, and the Shipyard dashboard for build args, which " +
+		"put_env_vars cannot set"
+	existingAppEnvHosted = "and the Shipyard dashboard for runtime env vars and build args"
+	updateEnvLocal       = "use put_env_vars for runtime variables and the Shipyard dashboard for build args"
+	updateEnvHosted      = "the user sets runtime variables and build args in the Shipyard dashboard"
+)
+
+var hostedEnvText = strings.NewReplacer(existingAppEnvLocal, existingAppEnvHosted, updateEnvLocal, updateEnvHosted)
+
 // nextStepNote covers every answer plan and create can give.
 const nextStepNote = needsActionNote +
 	"Status already_exists means an app is already on this repo and branch: data is that app and " +
 	"requested_vs_existing lists what this request asked for that it lacks; offer update_application for services " +
-	"and routes, put_env_vars for runtime env vars, and the Shipyard dashboard for build args, which put_env_vars " +
-	"cannot set. None of this request's env values were applied. " +
+	"and routes, " + existingAppEnvLocal + ". None of this request's env values were applied. " +
 	"Status creating means another request is still creating this app and none of this request's env values were " +
 	"applied: wait about 30 seconds and call create_application again with the same input."
 
@@ -96,7 +109,7 @@ var applicationToolDefinitions = map[string]ToolDefinition{
 			"request doesn't build new commits. Status build_in_progress means this request queued no build, but one " +
 			"from an earlier request is unfinished, and it can still replace what's deployed. Enabling a " +
 			"service whose enabled_by_default is false needs its profile in selected_profiles. It does not set env vars: " +
-			"use put_env_vars for runtime variables and the Shipyard dashboard for build args. " +
+			updateEnvLocal + ". " +
 			"For a Helm app's code repo, projects[].helm_values sets the app's values override for that repo, e.g. to " +
 			"turn off a database it bundles when another repo of the app provides one, and clear_helm_values removes it. " +
 			"projects[].helm_code_repo true adds or marks a Helm app's code repo (its own .shipyard/helm.yml and " +
@@ -110,6 +123,8 @@ var applicationToolDefinitions = map[string]ToolDefinition{
 type ApplicationTool struct {
 	client client.Client
 	name   string
+	// hosted tools name only tools the hosted server offers (hostedEnvText).
+	hosted bool
 }
 
 // NewApplicationTool creates an application MCP tool for the given name.
@@ -117,9 +132,23 @@ func NewApplicationTool(client client.Client, name string) *ApplicationTool {
 	return &ApplicationTool{client: client, name: name}
 }
 
+// newHostedApplicationTool is NewApplicationTool for the hosted server.
+func newHostedApplicationTool(client client.Client, name string) *ApplicationTool {
+	return &ApplicationTool{client: client, name: name, hosted: true}
+}
+
+// envText adapts text that points at put_env_vars to the server this tool runs on.
+func (t *ApplicationTool) envText(text string) string {
+	if t.hosted {
+		return hostedEnvText.Replace(text)
+	}
+	return text
+}
+
 // Definition returns the MCP tool definition.
 func (t *ApplicationTool) Definition() ToolDefinition {
 	if def, ok := applicationToolDefinitions[t.name]; ok {
+		def.Description = t.envText(def.Description)
 		return def
 	}
 	return ToolDefinition{
@@ -633,7 +662,7 @@ func (t *ApplicationTool) executeUpdate(params json.RawMessage) (string, error) 
 		return "", errors.ValidationError(t.name, "application_id", err.Error())
 	}
 	if len(toolParams.Env) > 0 {
-		return "", errors.ValidationError(t.name, "env", "update_application does not set env vars: use put_env_vars for runtime variables and the Shipyard dashboard for build args")
+		return "", errors.ValidationError(t.name, "env", t.envText("update_application does not set env vars: "+updateEnvLocal))
 	}
 
 	req := apps.UpdateRequest{RemoveRepos: toolParams.RemoveRepos}
