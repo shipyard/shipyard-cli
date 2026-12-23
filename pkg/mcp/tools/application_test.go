@@ -764,6 +764,32 @@ func TestApplicationToolNotes(t *testing.T) {
 	}
 }
 
+// plan_application only reads: its description must not describe create's
+// answers (already_exists, creating) or say it applied env values, which it
+// never takes. OpenAI's plugin scan rejected the description that did.
+func TestPlanApplicationDescribesOnlyWhatPlanDoes(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		desc := (&ApplicationTool{name: "plan_application", hosted: hosted}).Definition().Description
+		for _, claim := range []string{"already_exists", "Status creating", "env values were applied",
+			"call create_application again"} {
+			if strings.Contains(desc, claim) {
+				t.Errorf("plan_application (hosted=%v) description claims create behavior %q: %q", hosted, claim, desc)
+			}
+		}
+		for _, want := range []string{"existing_app", "needs_action"} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("plan_application (hosted=%v) description must mention %q: %q", hosted, want, desc)
+			}
+		}
+	}
+	create := applicationToolDefinitions["create_application"].Description
+	for _, want := range []string{"already_exists", "Status creating"} {
+		if !strings.Contains(create, want) {
+			t.Errorf("create_application description lost %q: %q", want, create)
+		}
+	}
+}
+
 func TestUpdateApplicationProfilesAndRouteRemoval(t *testing.T) {
 	c, got := newAppServer(t, http.StatusOK, `{"data":{"id":"app-uuid-1"}}`)
 	args := `{"application_id":"app-uuid-1","projects":[{"repo":"app","services":["web","debug"],"selected_profiles":["debug"],"routes":{"web":"/"},"remove_routes":["old"]}]}`

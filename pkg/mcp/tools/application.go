@@ -37,7 +37,15 @@ const (
 
 var hostedEnvText = strings.NewReplacer(existingAppEnvLocal, existingAppEnvHosted, updateEnvLocal, updateEnvHosted)
 
-// nextStepNote covers every answer plan and create can give.
+// planExistingAppNote: a plan only reads, so it can answer needs_action but
+// never create's already_exists or creating. existing_app is how it reports
+// an app already on the repo. OpenAI's plugin scan flags a description that
+// claims behavior its tool doesn't have, as nextStepNote did here.
+const planExistingAppNote = "If existing_app is set, an app is already on this repo and branch: offer " +
+	"update_application for services and routes, " + existingAppEnvLocal + ", instead of creating another. " +
+	needsActionNote
+
+// nextStepNote covers every answer create can give.
 const nextStepNote = needsActionNote +
 	"Status already_exists means an app is already on this repo and branch: data is that app and " +
 	"requested_vs_existing lists what this request asked for that it lacks; offer update_application for services " +
@@ -78,7 +86,7 @@ var applicationToolDefinitions = map[string]ToolDefinition{
 			"asked you to create the app. source_type says which kind of app it planned: without one, in an org with Helm " +
 			"chart environments on, a branch with no compose file but a .shipyard/helm.yml is planned as a Helm chart app. " + helmNote +
 			"Show the user the chart, the repos and any infra too. A .shipyard/helm.yml with problems is an error naming " +
-			"them. " + untrustedPlanNote + nextStepNote,
+			"them. " + untrustedPlanNote + planExistingAppNote,
 		InputSchema: schemas.PlanApplicationSchema(),
 	},
 	"create_application": {
