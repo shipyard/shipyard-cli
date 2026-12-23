@@ -1,6 +1,10 @@
 package tools
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/shipyard/shipyard-cli/pkg/client"
@@ -8,31 +12,98 @@ import (
 
 // NewHostedTool builds the tool a hosted server offers under name, using c for
 // every API call. It returns nil for a tool HostedToolScopes doesn't list.
+//
+// Hosted tools never return a bypass_token. OpenAI's plugin guidelines say a
+// tool response must not carry auth secrets, and the token gets past an
+// environment's login gate. The hosted descriptions don't mention it either.
 func NewHostedTool(c client.Client, name string) Tool {
 	if _, ok := HostedToolScopes[name]; !ok {
 		return nil
 	}
 	switch name {
 	case "plan_application", "create_application", "update_application":
-		return newHostedApplicationTool(c, name)
-	case "get_environments":
-		return NewEnvironmentTool(c, name)
-	case "get_environment":
-		return withoutCLINote{NewEnvironmentTool(c, name)}
+		return hostedTool{newHostedApplicationTool(c, name)}
+	case "get_environments", "get_environment":
+		return hostedTool{NewEnvironmentTool(c, name)}
 	case "get_build_history", "get_failure_details", "get_build_logs":
-		return NewExtendedTool(c, name)
+		return hostedTool{NewExtendedTool(c, name)}
 	}
 	return nil
 }
 
-// withoutCLINote is get_environment as the hosted server offers it: without
-// the instruction to run the shipyard CLI, which its client may not have.
-type withoutCLINote struct {
-	*EnvironmentTool
+// hostedDescriptions replace the local descriptions that tell the agent how to
+// use a bypass_token, which a hosted tool never returns.
+var hostedDescriptions = map[string]string{
+	"get_environments": "List the Shipyard environments in the signed-in organization, with optional filtering: " +
+		"each one's app, branch, state and preview URL.",
+	"get_environment": "Get one environment by ID: its app, repos and branches, commit, state and preview URL. " +
+		"A preview URL may ask whoever opens it to sign in first.",
 }
 
-func (t withoutCLINote) Definition() ToolDefinition {
-	def := t.EnvironmentTool.Definition()
-	def.Description = strings.Replace(def.Description, getEnvironmentCLINote, "", 1)
+// hostedTool is a tool as the hosted server offers it.
+type hostedTool struct {
+	Tool
+}
+
+func (t hostedTool) Definition() ToolDefinition {
+	def := t.Tool.Definition()
+	if desc, ok := hostedDescriptions[def.Name]; ok {
+		def.Description = desc
+	}
 	return def
+}
+
+func (t hostedTool) Execute(ctx context.Context, params json.RawMessage) (string, error) {
+	out, err := t.Tool.Execute(ctx, params)
+	return ScrubBypassTokens(out), err
+}
+
+// bypassTokenValue matches a bypass_token's value in any casing, also inside an
+// escaped JSON string (a response body carried as a string field).
+var bypassTokenValue = regexp.MustCompile(`(?i)(bypass_token\\*"\s*:\s*\\*")[^"\\]*`)
+
+// ScrubBypassTokens drops every bypass_token field from a JSON result, and
+// blanks any token value left in text: a result that isn't JSON, a body
+// embedded as a string, or an error message (the hosted server runs its error
+// text through this too, since an API error can carry the raw response body).
+func ScrubBypassTokens(out string) string {
+	if !strings.Contains(strings.ToLower(out), "bypass_token") {
+		return out
+	}
+	dec := json.NewDecoder(strings.NewReader(out))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err == nil && !dec.More() && dropBypassTokens(v) {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if enc.Encode(v) == nil {
+			out = string(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
+		}
+	}
+	return bypassTokenValue.ReplaceAllString(out, "${1}")
+}
+
+// dropBypassTokens deletes bypass_token keys, in any casing, and reports
+// whether it deleted one.
+func dropBypassTokens(v any) bool {
+	dropped := false
+	switch t := v.(type) {
+	case map[string]any:
+		for k, child := range t {
+			if strings.EqualFold(k, "bypass_token") {
+				delete(t, k)
+				dropped = true
+			} else if dropBypassTokens(child) {
+				dropped = true
+			}
+		}
+	case []any:
+		for _, child := range t {
+			if dropBypassTokens(child) {
+				dropped = true
+			}
+		}
+	}
+	return dropped
 }

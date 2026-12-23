@@ -35,7 +35,13 @@ const (
 	updateEnvHosted      = "the user sets runtime variables and build args in the Shipyard dashboard"
 )
 
-var hostedEnvText = strings.NewReplacer(existingAppEnvLocal, existingAppEnvHosted, updateEnvLocal, updateEnvHosted)
+// hostedEnvText also drops bypassTokenNote: a hosted tool never returns the
+// token (hostedTool).
+var hostedEnvText = strings.NewReplacer(
+	existingAppEnvLocal, existingAppEnvHosted,
+	updateEnvLocal, updateEnvHosted,
+	bypassTokenNote, "",
+)
 
 // planExistingAppNote: a plan only reads, so it can answer needs_action but
 // never create's already_exists or creating. existing_app is how it reports

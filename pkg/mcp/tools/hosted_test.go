@@ -81,18 +81,49 @@ func TestUpdateApplicationEnvRefusalNamesOnlyOfferedTools(t *testing.T) {
 	}
 }
 
-// A hosted description may not tell the agent to run the shipyard CLI: ChatGPT
-// has no shell, and a hosted client may have no CLI. The local server keeps it.
-func TestHostedDescriptionsDontNeedTheCLI(t *testing.T) {
+// Hosted descriptions don't mention the bypass token, which hosted tools never
+// return, or a CLI the agent may not have.
+func TestHostedDescriptionsOmitBypassToken(t *testing.T) {
 	for name := range HostedToolScopes {
-		if desc := NewHostedTool(client.Client{}, name).Definition().Description; strings.Contains(desc, "shipyard get") {
-			t.Errorf("hosted %s's description tells the agent to run the shipyard CLI", name)
+		desc := NewHostedTool(client.Client{}, name).Definition().Description
+		for _, banned := range []string{"bypass", "shipyard_token", "shipyard get"} {
+			if strings.Contains(desc, banned) {
+				t.Errorf("hosted %s's description mentions %q", name, banned)
+			}
 		}
 	}
-	if desc := NewEnvironmentTool(client.Client{}, "get_environment").Definition().Description; !strings.Contains(desc, getEnvironmentCLINote) {
-		t.Error("local get_environment no longer explains how to fetch the token with the CLI")
+	if desc := NewEnvironmentTool(client.Client{}, "get_environment").Definition().Description; !strings.Contains(desc, "bypass_token") {
+		t.Error("local get_environment no longer explains the bypass_token it returns")
 	}
-	if desc := NewHostedTool(client.Client{}, "get_environment").Definition().Description; !strings.Contains(desc, "shipyard_token") {
-		t.Error("hosted get_environment lost its bypass_token guidance")
+}
+
+type fixedTool struct{ out string }
+
+func (f fixedTool) Definition() ToolDefinition { return ToolDefinition{Name: "get_environment"} }
+func (f fixedTool) Execute(context.Context, json.RawMessage) (string, error) {
+	return f.out, nil
+}
+
+// OpenAI's guidelines bar auth secrets from tool responses.
+func TestHostedToolsDropBypassTokens(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"top level", `{"id":"e1","bypass_token":"s3cret","url":"https://a.example/?x=<1>"}`, `{"id":"e1","url":"https://a.example/?x=<1>"}`},
+		{"nested in a list", `{"data":[{"bypass_token":"s3cret","n":1.50},{"bypass_token":null}]}`, `{"data":[{"n":1.50},{}]}`},
+		{"in an envelope", `{"status":"created","data":{"app":{"name":"web","bypass_token":"s3cret"}}}`, `{"data":{"app":{"name":"web"}},"status":"created"}`},
+		{"not JSON", `created app: {"bypass_token": "s3cret"}`, `created app: {"bypass_token": ""}`},
+		{"no token", `{"b":1,"a":2}`, `{"b":1,"a":2}`},
+		{"other casing", `{"Bypass_Token":"s3cret","n":1}`, `{"n":1}`},
+		{"body embedded as a string", `{"detail":"{\"bypass_token\":\"s3cret\",\"x\":1}"}`, `{"detail":"{\"bypass_token\":\"\",\"x\":1}"}`},
+	} {
+		got, err := hostedTool{fixedTool{tc.in}}.Execute(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.name, got, tc.want)
+		}
+		if strings.Contains(got, "s3cret") {
+			t.Errorf("%s: token survived: %s", tc.name, got)
+		}
 	}
 }
