@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/shipyard/shipyard-cli/pkg/client"
+	"github.com/shipyard/shipyard-cli/pkg/requests"
 )
 
 // NewHostedTool builds the tool a hosted server offers under name, using c for
@@ -56,6 +57,25 @@ func (t hostedTool) Definition() ToolDefinition {
 func (t hostedTool) Execute(ctx context.Context, params json.RawMessage) (string, error) {
 	out, err := t.Tool.Execute(ctx, params)
 	return ScrubBypassTokens(out), err
+}
+
+// coreAnswer drops bypass tokens from core's answer to a hosted app tool before
+// anything else reads it: the body, and the body of an API error. It has to run
+// before env-value redaction, which masks env values inside JSON keys too: an
+// env value of "bypass_token" (or 8 or more characters of it) renames the key,
+// and hostedTool's scrub, which runs last and stays as a backstop, no longer
+// finds it. The local server returns the token, so this is hosted only.
+func (t *ApplicationTool) coreAnswer(body []byte, err error) ([]byte, error) {
+	if !t.hosted {
+		return body, err
+	}
+	if len(body) > 0 {
+		body = []byte(ScrubBypassTokens(string(body)))
+	}
+	if apiErr, ok := requests.AsAPIError(err); ok {
+		err = requests.NewAPIError(apiErr.StatusCode, []byte(ScrubBypassTokens(string(apiErr.Body))))
+	}
+	return body, err
 }
 
 // bypassTokenValue matches a bypass_token's value in any casing, also inside an

@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"regexp"
 	"strings"
 	"testing"
@@ -124,6 +125,45 @@ func TestHostedToolsDropBypassTokens(t *testing.T) {
 		}
 		if strings.Contains(got, "s3cret") {
 			t.Errorf("%s: token survived: %s", tc.name, got)
+		}
+	}
+}
+
+// An env value that redaction also masks inside JSON keys must not hide a
+// bypass_token from the scrub: through the real create_application, for a
+// created app, an already_exists answer and an error body. The local tool keeps
+// the token, as it always has.
+func TestHostedCreateApplicationDropsBypassTokenWhateverTheEnvValue(t *testing.T) {
+	const token = "tok-9f8e7d6c5b4a39281706"
+	app := `{"id":"u1","attributes":{"name":"app","bypass_token":"` + token + `"}}`
+	answers := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"created", http.StatusCreated, `{"status":"created","data":` + app + `}`},
+		{"already_exists", http.StatusOK, `{"status":"already_exists","data":` + app + `}`},
+		{"error body", http.StatusBadRequest, `{"oops":true,"bypass_token":"` + token + `"}`},
+	}
+	for _, a := range answers {
+		for _, value := range []string{"bypass_token", "bypass_t", "BYPASS_TOKEN", "an ordinary value"} {
+			args, _ := json.Marshal(map[string]any{"repo": "o/r", "branch": "main", "head_sha": "abc",
+				"services": []string{"web"}, "env": []map[string]any{{"name": "K", "value": value, "services": []string{}}}})
+
+			c, _ := newAppServer(t, a.status, a.body)
+			out, err := NewHostedTool(c, "create_application").Execute(context.Background(), args)
+			if strings.Contains(out, token) || (err != nil && strings.Contains(err.Error(), token)) {
+				t.Errorf("%s, env value %q: hosted create_application returned the bypass_token: out=%q err=%v",
+					a.name, value, out, err)
+			}
+
+			if a.name == "created" && value == "an ordinary value" {
+				c, _ = newAppServer(t, a.status, a.body)
+				out, err = NewApplicationTool(c, "create_application").Execute(context.Background(), args)
+				if err != nil || !strings.Contains(out, token) {
+					t.Errorf("local create_application must still return the bypass_token: out=%q err=%v", out, err)
+				}
+			}
 		}
 	}
 }

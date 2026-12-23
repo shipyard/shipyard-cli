@@ -641,7 +641,7 @@ func (t *ApplicationTool) executeCreate(params json.RawMessage) (string, error) 
 		return "", errors.ValidationError(t.name, "parameters", err.Error())
 	}
 
-	body, err := apps.Create(t.client, payload)
+	body, err := t.coreAnswer(apps.Create(t.client, payload))
 	return actionOrSuccess("created", body, err, env, apps.PublicValues(appName, append([]apps.Project{project}, others...)...))
 }
 
@@ -720,7 +720,7 @@ func (t *ApplicationTool) executeUpdate(params json.RawMessage) (string, error) 
 		return "", errors.ValidationError(t.name, "parameters", err.Error())
 	}
 
-	body, err := apps.Update(t.client, toolParams.ApplicationID, payload)
+	body, err := t.coreAnswer(apps.Update(t.client, toolParams.ApplicationID, payload))
 	var apiErr *requests.APIError
 	if stderrors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
 		notFound := errors.NotFoundError(t.name, "application", toolParams.ApplicationID)
