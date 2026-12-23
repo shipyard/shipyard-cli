@@ -16,6 +16,11 @@ import (
 	"github.com/shipyard/shipyard-cli/pkg/services/environment"
 )
 
+// getEnvironmentCLINote assumes the shipyard CLI is on the agent's PATH. The
+// hosted server leaves it out: ChatGPT has no shell, and a hosted client may
+// have no CLI (NewHostedTool).
+const getEnvironmentCLINote = "In shell commands, fetch it with `shipyard get environment <id> --bypass-token` instead of typing it. "
+
 // toolDefinitions maps tool names to their definitions
 var toolDefinitions = map[string]ToolDefinition{
 	"get_environments": {
@@ -24,8 +29,10 @@ var toolDefinitions = map[string]ToolDefinition{
 		InputSchema: schemas.ListEnvironmentsSchema(),
 	},
 	"get_environment": {
-		Name:        "get_environment",
-		Description: "Get details for a specific environment by ID. The bypass_token in the response gets past the environment's login gate: send it as the 'shipyard_token' cookie. In shell commands, fetch it with `shipyard get environment <id> --bypass-token` instead of typing it. Avoid the ?shipyard_token= URL parameter: it lands in server logs and shell history. Never print the bypass_token or paste it into chat, a commit, or a pull request comment.",
+		Name: "get_environment",
+		Description: "Get details for a specific environment by ID. The bypass_token in the response gets past the environment's login gate: send it as the 'shipyard_token' cookie. " +
+			getEnvironmentCLINote +
+			"Avoid the ?shipyard_token= URL parameter: it lands in server logs and shell history. Never print the bypass_token or paste it into chat, a commit, or a pull request comment.",
 		InputSchema: schemas.EnvironmentIDSchema(),
 	},
 	"restart_environment": {

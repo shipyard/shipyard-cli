@@ -80,3 +80,19 @@ func TestUpdateApplicationEnvRefusalNamesOnlyOfferedTools(t *testing.T) {
 		}
 	}
 }
+
+// A hosted description may not tell the agent to run the shipyard CLI: ChatGPT
+// has no shell, and a hosted client may have no CLI. The local server keeps it.
+func TestHostedDescriptionsDontNeedTheCLI(t *testing.T) {
+	for name := range HostedToolScopes {
+		if desc := NewHostedTool(client.Client{}, name).Definition().Description; strings.Contains(desc, "shipyard get") {
+			t.Errorf("hosted %s's description tells the agent to run the shipyard CLI", name)
+		}
+	}
+	if desc := NewEnvironmentTool(client.Client{}, "get_environment").Definition().Description; !strings.Contains(desc, getEnvironmentCLINote) {
+		t.Error("local get_environment no longer explains how to fetch the token with the CLI")
+	}
+	if desc := NewHostedTool(client.Client{}, "get_environment").Definition().Description; !strings.Contains(desc, "shipyard_token") {
+		t.Error("hosted get_environment lost its bypass_token guidance")
+	}
+}
