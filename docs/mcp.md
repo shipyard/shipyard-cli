@@ -901,8 +901,9 @@ local server.
   `get_environments`, `get_environment`, `get_build_history`,
   `get_failure_details`, `get_build_logs` (`envs:read`). Tools that reach your
   machine or a cluster directly, such as `exec_service`, `port_forward` and
-  `telepresence_connect`, are never hosted. `bypass_token` is returned only
-  with `envs:preview_access`.
+  `telepresence_connect`, are never hosted. Hosted tools never return a
+  `bypass_token`, in results or in errors: a preview URL asks whoever opens it
+  to sign in, as for any visitor.
 - **Org.** A hosted token is bound to the org the user picked when connecting.
 
 It's configured from the environment only, so the secret never lands in a

@@ -364,7 +364,9 @@ func (h *host) toolError(name, subject, org string, err error, elapsed time.Dura
 	if !errors.As(err, &mcpErr) {
 		mcpErr = mcperrors.ParseHTTPError(name, err, "")
 	}
-	return mcpErr.Error()
+	// An API error can carry the raw response body, so it gets the same
+	// bypass_token scrub as a result.
+	return tools.ScrubBypassTokens(mcpErr.Error())
 }
 
 // failureStatus is the HTTP status behind a failed tool call, or "none" when the

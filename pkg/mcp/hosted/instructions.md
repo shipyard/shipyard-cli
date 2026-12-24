@@ -13,9 +13,8 @@ as `helm_repos`.
 After pushing a branch that has an environment, record the pushed SHA (`git rev-parse HEAD`), call
 `get_environments` with `branch` and `repo_name`, and match `projects[]` on `repo_name`:
 
-- `commit_hash` equals your pushed SHA AND `ready` is true: it serves your commit. Use `url`, and
-  `bypass_token` when there is one, sent as the `shipyard_token` cookie, never on the URL; never
-  print it or put it in chat, a commit or a PR.
+- `commit_hash` equals your pushed SHA AND `ready` is true: it serves your commit at `url`. A
+  preview URL may ask whoever opens it to sign in first.
 - `commit_hash` matches but `ready` is false: keep polling, at most once per 5 seconds. The commit
   lands about 40 seconds before it is served.
 - `processing` is true: a build is in flight; keep polling.

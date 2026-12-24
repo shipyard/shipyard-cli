@@ -1368,3 +1368,24 @@ func TestOpenAIDomainChallenge(t *testing.T) {
 		}
 	}
 }
+
+// A hosted tool never hands the client a bypass_token: not in a result, and not
+// in an error, where an API error without a title carries the raw body.
+func TestHostedToolsNeverReturnBypassToken(t *testing.T) {
+	for name, status := range map[string]int{"result": http.StatusOK, "error": http.StatusConflict} {
+		t.Run(name, func(t *testing.T) {
+			core := newFakeCore(t)
+			core.apiStatus = status
+			core.apiBody = `{"data":[{"id":"e1","attributes":{"url":"https://p.example","bypass_token":"s3cret-tok"}}],"bypass_token":"s3cret-tok"}`
+			srv := newHost(t, core)
+			res := call(t, srv, clientToken, "tools/call", map[string]any{"name": "get_environments", "arguments": map[string]any{}})
+			text, isError := toolText(t, res)
+			if isError != (status != http.StatusOK) {
+				t.Fatalf("isError = %v for status %d: %s", isError, status, text)
+			}
+			if strings.Contains(text, "s3cret-tok") {
+				t.Errorf("the token reached the client: %s", text)
+			}
+		})
+	}
+}
