@@ -35,7 +35,7 @@ func TestHostedToolScopes(t *testing.T) {
 		}
 	}
 	// The app tools and the env read tools make up the hosted set.
-	hosted := []string{"get_environments", "get_environment", "get_build_history", "get_failure_details", "get_build_logs"}
+	hosted := []string{"get_environments", "get_environment", "get_build_history", "get_failure_details", "get_build_logs", "get_overlay_traffic"}
 	for name := range applicationToolDefinitions {
 		hosted = append(hosted, name)
 	}

@@ -299,7 +299,7 @@ overwrite state, or neither. Clients use this to decide what to ask you about.
 
 | Kind | Tools |
 |---|---|
-| Read-only | `get_environments`, `get_environment`, `get_build_history`, `get_failure_details`, `get_build_logs`, `get_env_vars`, `get_logs`, `get_services`, `get_volumes`, `get_snapshots`, `get_orgs`, `get_org`, `plan_application`, `port_forward` (returns a command, runs nothing) |
+| Read-only | `get_environments`, `get_environment`, `get_build_history`, `get_failure_details`, `get_build_logs`, `get_overlay_traffic`, `get_env_vars`, `get_logs`, `get_services`, `get_volumes`, `get_snapshots`, `get_orgs`, `get_org`, `plan_application`, `port_forward` (returns a command, runs nothing) |
 | Destructive: overwrites, stops or removes something | `stop_environment`, `cancel_environment`, `rebuild_environment`, `update_branches`, `delete_detached`, `restart_service`, `put_env_vars`, `delete_env_var`, `reset_volume`, `load_snapshot`, `exec_service`, `set_org` (changes the org every later call targets), `telepresence_connect` (rewrites `~/.shipyard/kubeconfig` and your routes), `update_application` (overwrites an app's config and can unlink repos), `create_application` (replaces an earlier create whose first build never started) |
 | Adds state only | `restart_environment`, `revive_environment`, `deploy_detached`, `create_snapshot` |
 
@@ -595,6 +595,15 @@ command and where its admin password is), never the password itself.
 A failed infra step shows up in `get_failure_details` with `next_step`
 `fix_infra` and Terraform's own error. A bad chart or `.shipyard/helm.yml` shows
 up with `next_step` `fix_config`.
+
+### Overlay environments
+
+| Tool | What it does |
+|---|---|
+| `get_overlay_traffic` | For a pull request environment that shares services with a baseline: which services called which, which service dropped the `baggage` header, and changed services no request has reached |
+
+`get_environment` says which services such an environment runs and shares, and
+why, under `overlay`. Requests are counted a few seconds after they were made.
 
 ### Failed builds
 
@@ -899,7 +908,7 @@ local server.
   the scope it needs: `plan_application`, `create_application`
   (`apps:create`), `update_application` (`apps:update`), and
   `get_environments`, `get_environment`, `get_build_history`,
-  `get_failure_details`, `get_build_logs` (`envs:read`). Tools that reach your
+  `get_failure_details`, `get_build_logs`, `get_overlay_traffic` (`envs:read`). Tools that reach your
   machine or a cluster directly, such as `exec_service`, `port_forward` and
   `telepresence_connect`, are never hosted. Hosted tools never return a
   `bypass_token`, in results or in errors: a preview URL asks whoever opens it
