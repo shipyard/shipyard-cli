@@ -485,6 +485,17 @@ of your pushed commit: rerun the mapping probe (below) on every file you edited 
 now matches `PUSHED_SHA`. A file that still differs means the container keeps source across
 rebuilds; report that instead of a result.
 
+### If the environment has an `overlay`
+
+`attributes.overlay` means the environment runs only some services and uses a shared baseline for the
+rest. A service that doesn't pass on the `baggage` header makes the baseline answer instead of your
+code, and the app still works. Wait 10 seconds after your last check, then call `get_overlay_traffic`:
+
+- A service that doesn't pass the header on: the checks that went through it tested the baseline's
+  code. Fix the service and check again, or report those items as not verified, naming the service.
+- A changed service that no request reached: the checks don't cover it. Add one that does.
+- Requests aren't counted, or the cluster didn't answer: say in the report that this is unknown.
+
 ## Step 7 — Report
 
 A run that had a plan carries a `Plan:` block, one line per plan item (a read-only run has no

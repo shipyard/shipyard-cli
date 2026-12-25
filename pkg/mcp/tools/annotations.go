@@ -29,6 +29,9 @@ var annotations = map[string]ToolAnnotations{
 	"get_failure_details": {Title: "Get build failure details", ReadOnlyHint: true, IdempotentHint: true},
 	"get_build_logs":      {Title: "Get build logs", ReadOnlyHint: true, IdempotentHint: true},
 
+	// Overlay environments
+	"get_overlay_traffic": {Title: "Get overlay traffic", ReadOnlyHint: true, IdempotentHint: true},
+
 	// Organizations. set_org rewrites the local CLI config, which changes the
 	// org every later call targets: an overwrite, not an addition.
 	"get_orgs": {Title: "List organizations", ReadOnlyHint: true, IdempotentHint: true},

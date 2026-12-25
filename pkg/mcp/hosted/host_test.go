@@ -240,7 +240,7 @@ func TestToolsFollowTheExchangedScopes(t *testing.T) {
 	}
 	srv := newHost(t, core)
 	got := toolNames(t, call(t, srv, clientToken, "tools/list", map[string]any{}))
-	want := []string{"get_build_history", "get_build_logs", "get_environment", "get_environments", "get_failure_details"}
+	want := []string{"get_build_history", "get_build_logs", "get_environment", "get_environments", "get_failure_details", "get_overlay_traffic"}
 	if !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}

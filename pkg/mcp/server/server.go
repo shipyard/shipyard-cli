@@ -512,6 +512,7 @@ func (s *MCPServer) registerTools() {
 		"get_build_history",
 		"get_failure_details",
 		"get_build_logs",
+		"get_overlay_traffic",
 		"get_env_vars",
 		"put_env_vars",
 		"delete_env_var",
