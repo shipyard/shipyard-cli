@@ -101,7 +101,7 @@ func (t *ExtendedTool) executeOverlay(params json.RawMessage) (string, error) {
 
 func (t *ExtendedTool) overlayError(err error, id string) error {
 	if text, ok := overlay.Refusal(err); ok {
-		return errors.ValidationError(t.name, "parameters", text)
+		return errors.NewMCPError(t.name, text, err)
 	}
 	// Its own words: the advice for a slow answer is to retry, and that could rebuild twice
 	var unknown *overlay.UnknownOutcomeError
