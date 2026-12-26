@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+> Read [AGENTS.md](AGENTS.md) first: every PR and design doc must meet its PR Delivery Gates.
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Build and Development Commands
