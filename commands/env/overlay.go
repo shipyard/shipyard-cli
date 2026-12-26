@@ -18,6 +18,7 @@ func NewGetOverlayCmd(c client.Client) *cobra.Command {
 		Example: `  # Get the overlay settings of environment ID 12345:
   shipyard get overlay 12345`,
 		SilenceUsage: true,
+		Args:         cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				return errNoEnvironment
@@ -58,6 +59,8 @@ environment's ID and --all-prs.`,
   # Let every pull request use the baseline's databases and caches:
   shipyard set overlay 67890 --all-prs --share-data --migration-path db/migrate`,
 		SilenceUsage: true,
+		// Such as the false of --off false, which would otherwise count as --off
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				return errNoEnvironment

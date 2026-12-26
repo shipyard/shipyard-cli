@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -129,5 +130,30 @@ func TestOverlayToolErrors(t *testing.T) {
 	_, _, err := runOverlayTool(t, rec, "update_overlay", `{"environment_id":"env-123","services":[{"name":"redis","choice":"copy"}]}`)
 	if err == nil || !strings.Contains(err.Error(), "redis: the environment has no such service") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestUpdateOverlayWithoutAnAnswerIsNotToBeRetried(t *testing.T) {
+	const params = `{"environment_id":"env-123","rebuild":true,"force_full":true}`
+	for name, rec := range map[string]*recordingRequester{
+		"slow":         {err: errors.New("timeout - server took too long to respond")},
+		"cut off":      {err: errors.New("error reading response body: unexpected EOF")},
+		"server error": {err: requests.NewAPIError(502, []byte("bad gateway"))},
+		"not JSON":     {resp: []byte("<html>")},
+	} {
+		_, _, err := runOverlayTool(t, rec, "update_overlay", params)
+		if err == nil || !strings.Contains(err.Error(), "may be saved") || strings.Contains(err.Error(), "retry") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	// It certainly wasn't done
+	_, _, err := runOverlayTool(t, &recordingRequester{err: requests.NewAPIError(403, []byte("forbidden"))}, "update_overlay", params)
+	if err == nil || strings.Contains(err.Error(), "may be saved") {
+		t.Errorf("refused: err = %v", err)
+	}
+	// Reading again is free
+	_, _, err = runOverlayTool(t, &recordingRequester{err: errors.New("timeout - server took too long to respond")}, "preview_overlay", params)
+	if err == nil || !strings.Contains(err.Error(), "retry in a few seconds") {
+		t.Errorf("preview: err = %v", err)
 	}
 }

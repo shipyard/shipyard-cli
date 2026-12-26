@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"strings"
 
@@ -101,6 +102,12 @@ func (t *ExtendedTool) executeOverlay(params json.RawMessage) (string, error) {
 func (t *ExtendedTool) overlayError(err error, id string) error {
 	if text, ok := overlay.Refusal(err); ok {
 		return errors.ValidationError(t.name, "parameters", text)
+	}
+	// Its own words: the advice for a slow answer is to retry, and that could rebuild twice
+	var unknown *overlay.UnknownOutcomeError
+	if stderrors.As(err, &unknown) {
+		return errors.NewMCPError(t.name, unknown.Error(), err).
+			WithSuggestion("Call get_overlay_settings, and get_build_history to see whether a rebuild started")
 	}
 	return errors.ParseHTTPError(t.name, err, id)
 }

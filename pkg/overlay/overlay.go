@@ -129,8 +129,37 @@ func GetPreview(c client.Client, id string, changes map[string]any) (*Preview, [
 func Set(c client.Client, id string, changes map[string]any) (*Update, []byte, error) {
 	var answer Update
 	body, err := do(c, http.MethodPatch, id, "overlay", changes, &answer)
+	if err != nil && mayBeDone(err) {
+		err = &UnknownOutcomeError{Cause: err}
+	}
 	return &answer, body, err
 }
+
+// UnknownOutcomeError is for a change that was sent, without an answer that says what became of it.
+type UnknownOutcomeError struct{ Cause error }
+
+func (e *UnknownOutcomeError) Error() string {
+	return fmt.Sprintf("no usable answer from Shipyard (%v): the change may be saved, and a rebuild queued if you asked for one. "+
+		"Check the overlay settings and the environment's builds before you try again", e.Cause)
+}
+
+func (e *UnknownOutcomeError) Unwrap() error { return e.Cause }
+
+// mayBeDone says whether a failed change can have been made: the API works on after the client gives up, and queues
+// the rebuild before it answers.
+func mayBeDone(err error) bool {
+	if apiErr, ok := requests.AsAPIError(err); ok {
+		return apiErr.StatusCode >= http.StatusInternalServerError
+	}
+	for _, text := range []string{"took too long to respond", "error sending API request", "error reading response body", errUnexpected} {
+		if strings.Contains(err.Error(), text) {
+			return true
+		}
+	}
+	return false
+}
+
+const errUnexpected = "unexpected response from the overlay API"
 
 func do(c client.Client, method, id, resource string, payload map[string]any, answer any) ([]byte, error) {
 	params := map[string]string{}
@@ -148,7 +177,7 @@ func do(c client.Client, method, id, resource string, payload map[string]any, an
 		return nil, err
 	}
 	if err := json.Unmarshal(body, answer); err != nil {
-		return nil, fmt.Errorf("unexpected response from the overlay API: %w", err)
+		return nil, fmt.Errorf(errUnexpected+": %w", err)
 	}
 	return body, nil
 }

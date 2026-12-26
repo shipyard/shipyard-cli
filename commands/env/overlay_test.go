@@ -57,6 +57,7 @@ func TestSetOverlayRefusesBeforeItAsks(t *testing.T) {
 	for _, args := range []string{
 		"", "--rebuild", "--share-data", "--migration-path a", "--service redis", "--on --off",
 		"--off --preview --rebuild", "--all-prs --separate-data", "--all-prs --off --preview",
+		"--off false", "--separate-data false --rebuild", "--service redis=copy web=copy",
 	} {
 		if r, _, err := setOverlay(strings.Fields(args)...); err == nil || r.method != "" {
 			t.Errorf("%q: err = %v, sent %s", args, err, r.method)
