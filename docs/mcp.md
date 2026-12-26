@@ -606,7 +606,7 @@ up with `next_step` `fix_config`.
 | `update_overlay` | Change a pull request's settings: a choice for a service, its own data, or every service. `rebuild` starts a build with them |
 
 `get_environment` says which services such an environment runs and shares, and
-why, under `overlay`. Requests are counted a few seconds after they were made.
+why, under `overlay`. A request can take 30 seconds to be counted.
 `get_overlay_traffic` names the change that would fix each dropped header.
 
 `update_overlay` changes one pull request. To change the settings of every pull

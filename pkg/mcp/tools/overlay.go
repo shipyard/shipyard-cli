@@ -192,7 +192,7 @@ func formatOverlayTraffic(traffic *overlayTraffic) string {
 	for _, p := range traffic.Paths {
 		fmt.Fprintf(&b, "- %s -> %s: %s\n", overlayCaller(p), p.Callee.Name, overlayPathText(p))
 	}
-	b.WriteString("\nA request is counted a few seconds after it was made. Requests to the environment's URL, and calls between two " +
+	b.WriteString("\nA request can take 30 seconds to be counted. Requests to the environment's URL, and calls between two " +
 		"services it runs itself, aren't counted.\n")
 	return b.String()
 }

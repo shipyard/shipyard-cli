@@ -489,7 +489,7 @@ rebuilds; report that instead of a result.
 
 `attributes.overlay` means the environment runs only some services and uses a shared baseline for the
 rest. A service that doesn't pass on the `baggage` header makes the baseline answer instead of your
-code, and the app still works. Wait 10 seconds after your last check, then call `get_overlay_traffic`:
+code, and the app still works. Wait 30 seconds after your last check, then call `get_overlay_traffic`:
 
 - A service that doesn't pass the header on: the checks that went through it tested the baseline's
   code. Fix the service and check again, or report those items as not verified, naming the service.
