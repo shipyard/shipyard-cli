@@ -279,6 +279,21 @@ shipyard cancel environment {environment_uuid}
 shipyard rebuild environment {environment_uuid}
 ```
 
+### Choose what a pull request shares
+
+For applications with overlay environments, where a pull request runs only the services it needs:
+
+```bash
+# What each service does, and why
+shipyard get overlay {environment_uuid}
+
+# See what the next build would run with its own redis, then save it and rebuild
+shipyard set overlay {environment_uuid} --service redis=copy --preview
+shipyard set overlay {environment_uuid} --service redis=copy --rebuild
+```
+
+`shipyard set overlay --help` lists the other settings.
+
 ### Revive a deleted environment
 
 ```bash

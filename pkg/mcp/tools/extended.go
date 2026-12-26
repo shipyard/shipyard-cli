@@ -52,6 +52,26 @@ var extendedToolDefinitions = map[string]ToolDefinition{
 			"requests already made are counted.",
 		InputSchema: schemas.EnvironmentIDSchema(),
 	},
+	"get_overlay_settings": {
+		Name: "get_overlay_settings",
+		Description: "The overlay settings that apply to an environment, and for each of its services whether a pull request " +
+			"runs its own or uses the shared baseline's, and why. For a pull request or a base environment.",
+		InputSchema: schemas.EnvironmentIDSchema(),
+	},
+	"preview_overlay": {
+		Name: "preview_overlay",
+		Description: "What a pull request's next build would run with changed overlay settings, without saving them. " +
+			"Call it before update_overlay: a choice for one service can bring many others with it.",
+		InputSchema: schemas.PreviewOverlaySchema(),
+	},
+	"update_overlay": {
+		Name: "update_overlay",
+		Description: "Change a pull request's overlay settings, such as to have it run its own copy of a service that drops the " +
+			"baggage header, or its own database. Only the settings and services given change. They apply from the next build: " +
+			"rebuild true starts one, which replaces what's running. With a base environment's ID the change applies to every " +
+			"pull request: do that only when the user asked for it, and send all_prs true.",
+		InputSchema: schemas.UpdateOverlaySchema(),
+	},
 	"get_env_vars": {
 		Name:        "get_env_vars",
 		Description: "List environment variables for an environment (hidden values are masked)",
@@ -131,6 +151,8 @@ func (t *ExtendedTool) Execute(ctx context.Context, params json.RawMessage) (str
 		return t.executeGetBuildLogs(params)
 	case "get_overlay_traffic":
 		return t.executeGetOverlayTraffic(params)
+	case "get_overlay_settings", "preview_overlay", "update_overlay":
+		return t.executeOverlay(params)
 	case "get_env_vars":
 		return t.executeGetEnvVars(params)
 	case "put_env_vars":

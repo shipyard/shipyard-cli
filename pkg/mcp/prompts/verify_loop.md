@@ -489,10 +489,12 @@ rebuilds; report that instead of a result.
 
 `attributes.overlay` means the environment runs only some services and uses a shared baseline for the
 rest. A service that doesn't pass on the `baggage` header makes the baseline answer instead of your
-code, and the app still works. Wait 10 seconds after your last check, then call `get_overlay_traffic`:
+code, and the app still works. Wait 30 seconds after your last check, then call `get_overlay_traffic`:
 
 - A service that doesn't pass the header on: the checks that went through it tested the baseline's
   code. Fix the service and check again, or report those items as not verified, naming the service.
+  The warning also names a setting that has this environment run its own copy. Changing it rebuilds the
+  environment: use it only if the user approves, after `preview_overlay`, then check again.
 - A changed service that no request reached: the checks don't cover it. Add one that does.
 - Requests aren't counted, or the cluster didn't answer: say in the report that this is unknown.
 

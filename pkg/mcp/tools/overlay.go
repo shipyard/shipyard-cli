@@ -2,11 +2,13 @@ package tools
 
 import (
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"strings"
 
 	"github.com/shipyard/shipyard-cli/pkg/mcp/errors"
 	"github.com/shipyard/shipyard-cli/pkg/mcp/validation"
+	"github.com/shipyard/shipyard-cli/pkg/overlay"
 	"github.com/shipyard/shipyard-cli/pkg/requests/uri"
 )
 
@@ -29,6 +31,8 @@ type overlayPath struct {
 	LastAt    *string `json:"last_at"`
 	// Measured is false between two services the environment runs itself
 	Measured bool `json:"measured"`
+	// CallerShared says that Caller is the baseline's, not the environment's own. nil from an older API
+	CallerShared *bool `json:"caller_shared"`
 }
 
 type overlayTraffic struct {
@@ -36,6 +40,76 @@ type overlayTraffic struct {
 	Since      *string          `json:"since"`
 	Paths      []overlayPath    `json:"paths"`
 	NotReached []overlayService `json:"not_reached"`
+}
+
+// executeOverlay runs the tools that read, preview and change the overlay settings.
+func (t *ExtendedTool) executeOverlay(params json.RawMessage) (string, error) {
+	var id struct {
+		EnvironmentID string `json:"environment_id"`
+		Services      []struct {
+			Name   string `json:"name"`
+			Repo   string `json:"repo"`
+			Choice string `json:"choice"`
+		} `json:"services"`
+	}
+	changes := map[string]any{}
+	if err := json.Unmarshal(params, &id); err != nil {
+		return "", errors.ValidationError(t.name, "parameters", err.Error())
+	}
+	if err := json.Unmarshal(params, &changes); err != nil {
+		return "", errors.ValidationError(t.name, "parameters", err.Error())
+	}
+	if err := validation.ValidateEnvironmentID(id.EnvironmentID); err != nil {
+		return "", errors.ValidationError(t.name, "environment_id", err.Error())
+	}
+	delete(changes, "environment_id")
+	if t.name == "get_overlay_settings" {
+		settings, _, err := overlay.Get(t.client, id.EnvironmentID)
+		if err != nil {
+			return "", t.overlayError(err, id.EnvironmentID)
+		}
+		return settings.String(), nil
+	}
+
+	choices := make([]overlay.Choice, len(id.Services))
+	for i, s := range id.Services {
+		choices[i] = overlay.Choice{Name: s.Name, Repo: s.Repo}
+		if s.Choice == "" {
+			return "", errors.ValidationError(t.name, "services", fmt.Sprintf("services[%d] requires a choice", i))
+		}
+		if s.Choice != "default" {
+			choices[i].Choice = &id.Services[i].Choice
+		}
+	}
+	delete(changes, "services")
+	if len(choices) > 0 {
+		changes["services"] = choices
+	}
+	if t.name == "preview_overlay" {
+		preview, _, err := overlay.GetPreview(t.client, id.EnvironmentID, changes)
+		if err != nil {
+			return "", t.overlayError(err, id.EnvironmentID)
+		}
+		return preview.String(), nil
+	}
+	update, _, err := overlay.Set(t.client, id.EnvironmentID, changes)
+	if err != nil {
+		return "", t.overlayError(err, id.EnvironmentID)
+	}
+	return update.String(), nil
+}
+
+func (t *ExtendedTool) overlayError(err error, id string) error {
+	if text, ok := overlay.Refusal(err); ok {
+		return errors.NewMCPError(t.name, text, err)
+	}
+	// Its own words: the advice for a slow answer is to retry, and that could rebuild twice
+	var unknown *overlay.UnknownOutcomeError
+	if stderrors.As(err, &unknown) {
+		return errors.NewMCPError(t.name, unknown.Error(), err).
+			WithSuggestion("Call get_overlay_settings, and get_build_history to see whether a rebuild started")
+	}
+	return errors.ParseHTTPError(t.name, err, id)
 }
 
 func (t *ExtendedTool) executeGetOverlayTraffic(params json.RawMessage) (string, error) {
@@ -83,7 +157,17 @@ func formatOverlayTraffic(traffic *overlayTraffic) string {
 			continue
 		}
 		fmt.Fprintf(&b, "WARNING: %s doesn't pass on the `baggage` header. %s from it to %s arrived without the header, so from there on the baseline's services answered, "+
-			"even where this environment runs its own. Make %s pass the header on.\n", overlayCaller(p), overlayCount(p.Lost, p.Connections), p.Callee.Name, overlayCaller(p))
+			"even where this environment runs its own. Make %s pass the header on", overlayCaller(p), overlayCount(p.Lost, p.Connections), p.Callee.Name, overlayCaller(p))
+		if p.Caller != nil && p.CallerShared != nil {
+			// Between services the environment runs itself, no request needs the header
+			own := *p.Caller
+			if !*p.CallerShared {
+				own = p.Callee
+			}
+			fmt.Fprintf(&b, ", or have this environment run its own %s: call preview_overlay, then update_overlay, with "+
+				`services [{"name": %q, "repo": %q, "choice": "copy"}]`, own.Name, own.Name, own.Repo)
+		}
+		b.WriteString(".\n")
 	}
 	if len(traffic.NotReached) > 0 {
 		names := make([]string, len(traffic.NotReached))
@@ -108,7 +192,7 @@ func formatOverlayTraffic(traffic *overlayTraffic) string {
 	for _, p := range traffic.Paths {
 		fmt.Fprintf(&b, "- %s -> %s: %s\n", overlayCaller(p), p.Callee.Name, overlayPathText(p))
 	}
-	b.WriteString("\nA request is counted a few seconds after it was made. Requests to the environment's URL, and calls between two " +
+	b.WriteString("\nA request can take 30 seconds to be counted. Requests to the environment's URL, and calls between two " +
 		"services it runs itself, aren't counted.\n")
 	return b.String()
 }
