@@ -20,4 +20,5 @@ After pushing a branch that has an environment, record the pushed SHA (`git rev-
 - `processing` is true: a build is in flight; keep polling.
 - A failed build: call `get_failure_details`, then `get_build_logs` for the failing service.
 - An environment with an `overlay` shares services with a baseline. After the check call
-  `get_overlay_traffic`: its warnings say which requests missed the pull request's code.
+  `get_overlay_traffic`: its warnings say which requests missed the pull request's code,
+  and the change that fixes it. Show the user what `preview_overlay` says before `update_overlay`.

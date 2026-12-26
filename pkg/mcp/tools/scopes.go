@@ -28,6 +28,10 @@ var HostedToolScopes = map[string]string{
 	"get_failure_details": ScopeEnvsRead,
 	"get_build_logs":      ScopeEnvsRead,
 	"get_overlay_traffic": ScopeEnvsRead,
+
+	"get_overlay_settings": ScopeEnvsRead,
+	"preview_overlay":      ScopeEnvsRead,
+	"update_overlay":       ScopeAppsUpdate,
 }
 
 // localOnlyTools are never offered by a hosted server.

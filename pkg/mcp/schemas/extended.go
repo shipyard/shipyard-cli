@@ -250,3 +250,89 @@ func BuildLogsSchema() map[string]interface{} {
 		"required": []string{"environment_id"},
 	}
 }
+
+func overlayProperties() map[string]interface{} {
+	return map[string]interface{}{
+		"environment_id": map[string]interface{}{
+			"type":        "string",
+			"description": "Environment ID, of a pull request's environment",
+		},
+		"services": map[string]interface{}{
+			"type":        "array",
+			"description": "Choices for services. The others keep theirs",
+			"minItems":    1,
+			"items": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"name": map[string]interface{}{"type": "string", "description": "Service name"},
+					"repo": map[string]interface{}{
+						"type":        "string",
+						"description": "owner/name of its repository. Needed when several repositories have a service of this name",
+					},
+					"choice": map[string]interface{}{
+						"type": "string",
+						"enum": []string{"copy", "share", "auto", "default"},
+						"description": "copy: the pull request always runs its own, with every service that uses it if it stores data. " +
+							"share: use the baseline's unless the pull request changes it. auto: let Shipyard decide. " +
+							"default: remove the saved choice",
+					},
+				},
+				"required": []string{"name", "choice"},
+			},
+		},
+		"separate_data": map[string]interface{}{
+			"type":        "boolean",
+			"description": "Give this pull request its own databases, caches and queues, where the application shares them",
+		},
+		"force_full": map[string]interface{}{
+			"type":        "boolean",
+			"description": "Run every service in this pull request, sharing nothing",
+		},
+	}
+}
+
+// PreviewOverlaySchema is the input for preview_overlay.
+func PreviewOverlaySchema() map[string]interface{} {
+	return map[string]interface{}{
+		"type":       "object",
+		"properties": overlayProperties(),
+		"required":   []string{"environment_id"},
+	}
+}
+
+// UpdateOverlaySchema is the input for update_overlay.
+func UpdateOverlaySchema() map[string]interface{} {
+	properties := overlayProperties()
+	properties["environment_id"] = map[string]interface{}{
+		"type":        "string",
+		"description": "Environment ID: a pull request's, or with all_prs a base environment's",
+	}
+	paths := func(description string) map[string]interface{} {
+		return map[string]interface{}{
+			"type": "array", "items": map[string]interface{}{"type": "string"}, "description": description,
+		}
+	}
+	for name, property := range map[string]map[string]interface{}{
+		"rebuild": {"type": "boolean", "description": "Rebuild the pull request with the change now (default false)"},
+		"all_prs": {
+			"type":        "boolean",
+			"description": "Needed to change a base environment, whose settings apply to every pull request. Not for a pull request's own",
+		},
+		"enabled": {"type": "boolean", "description": "With all_prs: turn overlay environments on or off for the application"},
+		"share_data": {
+			"type":        "boolean",
+			"description": "With all_prs: let pull requests use the baseline's databases and caches. They can then change each other's data",
+		},
+		"migration_paths":   paths("With all_prs: folders with database migrations, from the repository's root. Replaces the saved list"),
+		"max_services":      {"type": "integer", "minimum": 0, "description": "With all_prs: most services a pull request may run. 0 is no limit"},
+		"forward_header":    {"type": "boolean", "description": "With all_prs: pass the baggage header on automatically where the language allows it"},
+		"header_test_paths": paths("With all_prs: paths that Shipyard requests to see which services pass the header on. Replaces the saved list"),
+	} {
+		properties[name] = property
+	}
+	return map[string]interface{}{
+		"type":       "object",
+		"properties": properties,
+		"required":   []string{"environment_id"},
+	}
+}

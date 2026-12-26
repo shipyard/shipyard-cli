@@ -8,19 +8,21 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/shipyard/shipyard-cli/commands/env"
 	"github.com/shipyard/shipyard-cli/config"
-
+	"github.com/shipyard/shipyard-cli/pkg/client"
 	"github.com/shipyard/shipyard-cli/pkg/display"
 )
 
-func NewSetCmd() *cobra.Command {
+func NewSetCmd(c client.Client) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "set",
-		Short: "Set a value in the default local config",
+		Short: "Set a value in the default local config, or an environment's overlay settings",
 	}
 
 	cmd.AddCommand(NewSetOrgCmd())
 	cmd.AddCommand(NewSetTokenCmd())
+	cmd.AddCommand(env.NewSetOverlayCmd(c))
 
 	return cmd
 }
