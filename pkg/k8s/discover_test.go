@@ -475,3 +475,29 @@ func TestStandaloneReplicaSetIsNotADeployment(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestDiscoverLeavesOutShipyardsOwnPods(t *testing.T) {
+	s := fakeService(
+		newPod("web-1", deployment("web", "5d4fb")),
+		newPod("traffic-manager-0", owner("StatefulSet", "traffic-manager"), label("telepresence", "manager"),
+			label(noExecLabel, "true")),
+		newPod("overlay-proxy-1", deployment("overlay-proxy", "7c9b4"), label("shipyard.build/overlay-proxy", "true")),
+		newPod("shipyard-overlay-traffic-1", deployment("shipyard-overlay-traffic", "8bc5f"),
+			label("shipyard.build/overlay-traffic", "true")),
+		// the customer's own chart installs Telepresence
+		newPod("their-manager-1", deployment("their-manager", "6fd47"), label("telepresence", "manager")),
+		// a customer's pod that only forbids a shell
+		newPod("vault-1", deployment("vault", "9d8c7"), label(noExecLabel, "true")),
+	)
+	ws, err := s.discover(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range ws {
+		got = append(got, w.svc.Name)
+	}
+	if want := []string{"their-manager", "vault", "web"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("services = %v, want %v", got, want)
+	}
+}
