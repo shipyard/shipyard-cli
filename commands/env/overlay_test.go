@@ -18,7 +18,7 @@ type overlayRequester struct {
 
 func (r *overlayRequester) Do(method, uri, _ string, body any) ([]byte, error) {
 	r.method, r.uri, r.body = method, uri, body
-	return []byte(`{"data":{}}`), nil
+	return []byte(`{"data":{"started":"base"}}`), nil
 }
 
 func setOverlay(args ...string) (*overlayRequester, string, error) {

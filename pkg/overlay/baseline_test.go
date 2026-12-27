@@ -2,7 +2,10 @@ package overlay
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
+
+	"github.com/shipyard/shipyard-cli/pkg/client"
 )
 
 func TestBaselineText(t *testing.T) {
@@ -36,5 +39,23 @@ func TestRefreshedText(t *testing.T) {
 		"pr": "being rebuilt at the commit it has", "something_new": "something new",
 	} {
 		checkText(t, (&Refreshed{Started: started}).String(), want)
+	}
+}
+
+type fakeRequester string
+
+func (f fakeRequester) Do(string, string, string, any) ([]byte, error) { return []byte(f), nil }
+
+func TestRefreshWithoutAnAnswerIsNotASuccess(t *testing.T) {
+	for _, body := range []string{`{}`, `{"data":null}`, `{"data":{}}`} {
+		_, _, err := RefreshBaseline(client.New(fakeRequester(body), nil), "id")
+		var unknown *UnknownOutcomeError
+		if !errors.As(err, &unknown) {
+			t.Errorf("%s: got %v", body, err)
+		}
+	}
+	got, _, err := RefreshBaseline(client.New(fakeRequester(`{"data":{"started":"pr"}}`), nil), "id")
+	if err != nil || got.Started != "pr" {
+		t.Errorf("got %v, %v", got, err)
 	}
 }

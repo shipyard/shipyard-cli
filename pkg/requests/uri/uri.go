@@ -14,6 +14,9 @@ func CreateResourceURI(action, resource, id, subresource string, params map[stri
 		baseURL = value
 	}
 
+	// It can come from a person or a model: it must not lead to another endpoint
+	id = url.PathEscape(id)
+
 	var uri string
 
 	switch {

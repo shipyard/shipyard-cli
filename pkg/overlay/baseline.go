@@ -1,6 +1,7 @@
 package overlay
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -60,6 +61,9 @@ func RefreshBaseline(c client.Client, id string) (*Refreshed, []byte, error) {
 		Data Refreshed `json:"data"`
 	}
 	body, err := do(c, http.MethodPost, id, "overlay/baseline/refresh", nil, &answer)
+	if err == nil && answer.Data.Started == "" {
+		err = errors.New(errUnexpected)
+	}
 	if err != nil && mayBeDone(err) {
 		err = &UnknownOutcomeError{Cause: err}
 	}

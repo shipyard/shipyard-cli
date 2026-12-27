@@ -76,6 +76,16 @@ func TestCreateResourceURI(t *testing.T) {
 	}
 }
 
+func TestCreateResourceURIKeepsAnIDToOnePathPart(t *testing.T) {
+	viper.Reset()
+	defer viper.Reset()
+	got := uri.CreateResourceURI("", "environment", "123/stop?org=acme#", "overlay", map[string]string{"org": "mine"})
+	want := "https://shipyard.build/api/v1/environment/123%2Fstop%3Forg=acme%23/overlay?org=mine"
+	if got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
 func TestCreateResourceURIWithCustomBase(t *testing.T) {
 	viper.Set("api_url", "localhost:8000")
 
