@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/labels"
 
 	"github.com/shipyard/shipyard-cli/pkg/types"
 )
@@ -22,9 +23,32 @@ const (
 	// podTemplateHashLabel is the suffix a Deployment adds to its ReplicaSets' names.
 	podTemplateHashLabel = "pod-template-hash"
 
+	// noExecLabel marks a pod that nobody may open a shell in.
+	noExecLabel = "shipyard/no-exec"
+
 	appComponentLabel = "app.kubernetes.io/component"
 	appNameLabel      = "app.kubernetes.io/name"
 )
+
+// internalPods are the pods Shipyard runs for itself in an environment, by the
+// labels it gives them: the Telepresence traffic manager and the overlay
+// environments' proxy and request counter. The telepresence label is upstream's,
+// so a traffic manager from the customer's own chart is told apart by noExecLabel.
+var internalPods = []map[string]string{
+	{"telepresence": "manager", noExecLabel: "true"},
+	{"shipyard.build/overlay-proxy": "true"},
+	{"shipyard.build/overlay-traffic": "true"},
+}
+
+// isInternal reports whether Shipyard runs pod for itself.
+func isInternal(pod v1.Pod) bool {
+	for _, want := range internalPods {
+		if labels.SelectorFromSet(want).Matches(labels.Set(pod.Labels)) {
+			return true
+		}
+	}
+	return false
+}
 
 // Backing service names, the same in every environment namespace.
 const (
@@ -46,13 +70,13 @@ const BackingKind = "backing"
 
 // discover groups an environment's pods into services: one per workload (the
 // Deployment, StatefulSet, Job or DaemonSet that owns them, or the bare pod),
-// and one per backing service. The Terraform runner is left out. Two
-// workloads of one name but different kinds stay apart.
+// and one per backing service. The Terraform runner and Shipyard's own pods
+// (see isInternal) are left out. Two workloads of one name but different kinds stay apart.
 func discover(pods []v1.Pod) []workload {
 	byKey := map[string]*workload{}
 	var order []string
 	for _, pod := range pods {
-		if pod.Labels[infraComponentLabel] == terraformRunner {
+		if pod.Labels[infraComponentLabel] == terraformRunner || isInternal(pod) {
 			continue
 		}
 		svc := serviceOf(pod)
