@@ -115,7 +115,7 @@ func TestPreviewOverlaySavesNothing(t *testing.T) {
 }
 
 func TestOverlayToolErrors(t *testing.T) {
-	for _, name := range []string{"get_overlay_settings", "preview_overlay", "update_overlay"} {
+	for _, name := range []string{"get_overlay_settings", "preview_overlay", "update_overlay", "get_overlay_baseline", "refresh_overlay_baseline"} {
 		rec := &recordingRequester{}
 		if _, _, err := runOverlayTool(t, rec, name, `{}`); err == nil || rec.uri != "" {
 			t.Errorf("%s without an environment: err = %v, request %q", name, err, rec.uri)
@@ -155,5 +155,24 @@ func TestUpdateOverlayWithoutAnAnswerIsNotToBeRetried(t *testing.T) {
 	_, _, err = runOverlayTool(t, &recordingRequester{err: errors.New("timeout - server took too long to respond")}, "preview_overlay", params)
 	if err == nil || !strings.Contains(err.Error(), "retry in a few seconds") {
 		t.Errorf("preview: err = %v", err)
+	}
+}
+
+func TestOverlayBaselineTools(t *testing.T) {
+	const env = `{"environment_id":"env-123"}`
+	rec := &recordingRequester{resp: []byte(`{"data":null}`)}
+	out, _, err := runOverlayTool(t, rec, "get_overlay_baseline", env)
+	if err != nil || rec.method != "GET" || !strings.Contains(rec.uri, "environment/env-123/overlay/baseline?org=acme") || !strings.Contains(out, "aren't on") {
+		t.Errorf("%s %s: %q, %v", rec.method, rec.uri, out, err)
+	}
+	rec = &recordingRequester{resp: []byte(`{"data":{"started":"base","build_uuid":"b"}}`)}
+	out, _, err = runOverlayTool(t, rec, "refresh_overlay_baseline", env)
+	if err != nil || rec.method != "POST" || !strings.Contains(rec.uri, "environment/env-123/overlay/baseline/refresh") || !strings.Contains(out, "is being built") {
+		t.Errorf("%s %s: %q, %v", rec.method, rec.uri, out, err)
+	}
+	// It may have started a build: a retry could start another
+	rec.err = errors.New("timeout - server took too long to respond")
+	if _, _, err = runOverlayTool(t, rec, "refresh_overlay_baseline", env); err == nil || !strings.Contains(err.Error(), "get_build_history") {
+		t.Errorf("err = %v", err)
 	}
 }

@@ -516,6 +516,8 @@ func (s *MCPServer) registerTools() {
 		"get_overlay_settings",
 		"preview_overlay",
 		"update_overlay",
+		"get_overlay_baseline",
+		"refresh_overlay_baseline",
 		"get_env_vars",
 		"put_env_vars",
 		"delete_env_var",

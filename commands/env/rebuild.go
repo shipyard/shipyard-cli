@@ -22,6 +22,7 @@ Rebuild will automatically fetch the latest commit for the branch/PR.`,
 	}
 
 	cmd.AddCommand(newRebuildEnvironmentCmd(c))
+	cmd.AddCommand(newRebuildOverlayBaselineCmd(c))
 
 	return cmd
 }

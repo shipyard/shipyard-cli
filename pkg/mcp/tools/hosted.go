@@ -27,7 +27,7 @@ func NewHostedTool(c client.Client, name string) Tool {
 	case "get_environments", "get_environment":
 		return hostedTool{NewEnvironmentTool(c, name)}
 	case "get_build_history", "get_failure_details", "get_build_logs", "get_overlay_traffic",
-		"get_overlay_settings", "preview_overlay", "update_overlay":
+		"get_overlay_settings", "preview_overlay", "update_overlay", "get_overlay_baseline", "refresh_overlay_baseline":
 		return hostedTool{NewExtendedTool(c, name)}
 	}
 	return nil

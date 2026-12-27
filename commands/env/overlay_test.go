@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/shipyard/shipyard-cli/pkg/client"
 )
 
@@ -61,6 +63,26 @@ func TestSetOverlayRefusesBeforeItAsks(t *testing.T) {
 	} {
 		if r, _, err := setOverlay(strings.Fields(args)...); err == nil || r.method != "" {
 			t.Errorf("%q: err = %v, sent %s", args, err, r.method)
+		}
+	}
+}
+
+func TestOverlayBaseline(t *testing.T) {
+	r := &overlayRequester{}
+	c := client.New(r, func() string { return "acme" })
+	for _, tt := range []struct {
+		cmd         *cobra.Command
+		method, uri string
+	}{
+		{NewGetOverlayBaselineCmd(c), "GET", "/environment/12345/overlay/baseline?org=acme"},
+		{newRebuildOverlayBaselineCmd(c), "POST", "/environment/12345/overlay/baseline/refresh?org=acme"},
+	} {
+		tt.cmd.SetArgs([]string{"12345"})
+		if err := tt.cmd.Execute(); err != nil {
+			t.Errorf("%s: %v", tt.uri, err)
+		}
+		if r.method != tt.method || !strings.HasSuffix(r.uri, tt.uri) || r.body != nil {
+			t.Errorf("sent %s %s %v, want %s %s", r.method, r.uri, r.body, tt.method, tt.uri)
 		}
 	}
 }
