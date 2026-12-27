@@ -58,6 +58,20 @@ var extendedToolDefinitions = map[string]ToolDefinition{
 			"runs its own or uses the shared baseline's, and why. For a pull request or a base environment.",
 		InputSchema: schemas.EnvironmentIDSchema(),
 	},
+	"get_overlay_baseline": {
+		Name: "get_overlay_baseline",
+		Description: "Which commits the shared baseline runs, that answers for the services a pull request doesn't run itself, " +
+			"how many commits it is behind its branch, and which pull requests use it. For a pull request or a base environment.",
+		InputSchema: schemas.EnvironmentIDSchema(),
+	},
+	"refresh_overlay_baseline": {
+		Name: "refresh_overlay_baseline",
+		Description: "With a base environment's ID: make a baseline of its branches' newest commits, building the base environment " +
+			"first if it's behind. With a pull request's ID: rebuild it at the commit it has, to use the newest baseline, which " +
+			"replaces what's running. Shipyard refreshes the baseline by itself after each build of the base environment, so " +
+			"call this only when get_overlay_baseline shows that it's behind.",
+		InputSchema: schemas.EnvironmentIDSchema(),
+	},
 	"preview_overlay": {
 		Name: "preview_overlay",
 		Description: "What a pull request's next build would run with changed overlay settings, without saving them. " +
@@ -151,7 +165,7 @@ func (t *ExtendedTool) Execute(ctx context.Context, params json.RawMessage) (str
 		return t.executeGetBuildLogs(params)
 	case "get_overlay_traffic":
 		return t.executeGetOverlayTraffic(params)
-	case "get_overlay_settings", "preview_overlay", "update_overlay":
+	case "get_overlay_settings", "preview_overlay", "update_overlay", "get_overlay_baseline", "refresh_overlay_baseline":
 		return t.executeOverlay(params)
 	case "get_env_vars":
 		return t.executeGetEnvVars(params)

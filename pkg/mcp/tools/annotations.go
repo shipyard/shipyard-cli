@@ -30,11 +30,13 @@ var annotations = map[string]ToolAnnotations{
 	"get_build_logs":      {Title: "Get build logs", ReadOnlyHint: true, IdempotentHint: true},
 
 	// Overlay environments
-	// update_overlay can queue a rebuild each call, so a retry isn't free.
-	"get_overlay_traffic":  {Title: "Get overlay traffic", ReadOnlyHint: true, IdempotentHint: true},
-	"get_overlay_settings": {Title: "Get overlay settings", ReadOnlyHint: true, IdempotentHint: true},
-	"preview_overlay":      {Title: "Preview overlay change", ReadOnlyHint: true, IdempotentHint: true},
-	"update_overlay":       {Title: "Update overlay settings", DestructiveHint: true},
+	// update_overlay and refresh_overlay_baseline can queue a rebuild each call, so a retry isn't free.
+	"get_overlay_traffic":      {Title: "Get overlay traffic", ReadOnlyHint: true, IdempotentHint: true},
+	"get_overlay_settings":     {Title: "Get overlay settings", ReadOnlyHint: true, IdempotentHint: true},
+	"preview_overlay":          {Title: "Preview overlay change", ReadOnlyHint: true, IdempotentHint: true},
+	"update_overlay":           {Title: "Update overlay settings", DestructiveHint: true},
+	"get_overlay_baseline":     {Title: "Get overlay baseline", ReadOnlyHint: true, IdempotentHint: true},
+	"refresh_overlay_baseline": {Title: "Refresh overlay baseline", DestructiveHint: true},
 
 	// Organizations. set_org rewrites the local CLI config, which changes the
 	// org every later call targets: an overwrite, not an addition.

@@ -62,6 +62,20 @@ func (t *ExtendedTool) executeOverlay(params json.RawMessage) (string, error) {
 	if err := validation.ValidateEnvironmentID(id.EnvironmentID); err != nil {
 		return "", errors.ValidationError(t.name, "environment_id", err.Error())
 	}
+	switch t.name {
+	case "get_overlay_baseline":
+		status, _, err := overlay.GetBaseline(t.client, id.EnvironmentID)
+		if err != nil {
+			return "", t.overlayError(err, id.EnvironmentID)
+		}
+		return status.String(), nil
+	case "refresh_overlay_baseline":
+		result, _, err := overlay.RefreshBaseline(t.client, id.EnvironmentID)
+		if err != nil {
+			return "", t.overlayError(err, id.EnvironmentID)
+		}
+		return result.String(), nil
+	}
 	delete(changes, "environment_id")
 	if t.name == "get_overlay_settings" {
 		settings, _, err := overlay.Get(t.client, id.EnvironmentID)

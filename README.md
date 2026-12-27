@@ -294,6 +294,16 @@ shipyard set overlay {environment_uuid} --service redis=copy --rebuild
 
 `shipyard set overlay --help` lists the other settings.
 
+The services that a pull request doesn't run are answered by a shared baseline:
+
+```bash
+# Which commits it runs, how far behind they are, and which pull requests use it
+shipyard get overlay-baseline {environment_uuid}
+
+# Make one of the newest commits, or have a pull request use the newest one
+shipyard rebuild overlay-baseline {environment_uuid}
+```
+
 ### Revive a deleted environment
 
 ```bash
