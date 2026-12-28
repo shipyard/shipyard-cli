@@ -33,6 +33,8 @@ type overlayPath struct {
 	Measured bool `json:"measured"`
 	// CallerShared says that Caller is the baseline's, not the environment's own. nil from an older API
 	CallerShared *bool `json:"caller_shared"`
+	// Encrypted says that connections used TLS, where the header can't be read
+	Encrypted bool `json:"encrypted"`
 }
 
 type overlayTraffic struct {
@@ -111,6 +113,46 @@ func (t *ExtendedTool) executeOverlay(params json.RawMessage) (string, error) {
 		return "", t.overlayError(err, id.EnvironmentID)
 	}
 	return update.String(), nil
+}
+
+// executeOverlaySuggestions runs the tools about what would make pull requests smaller.
+func (t *ExtendedTool) executeOverlaySuggestions(params json.RawMessage) (string, error) {
+	var p struct {
+		EnvironmentID string   `json:"environment_id"`
+		Decision      string   `json:"decision"`
+		Repo          string   `json:"repo"`
+		Store         string   `json:"store"`
+		Folder        string   `json:"folder"`
+		Services      []string `json:"services"`
+		Paths         []string `json:"paths"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return "", errors.ValidationError(t.name, "parameters", err.Error())
+	}
+	if err := validation.ValidateEnvironmentID(p.EnvironmentID); err != nil {
+		return "", errors.ValidationError(t.name, "environment_id", err.Error())
+	}
+	switch t.name {
+	case "get_overlay_suggestions":
+		report, _, err := overlay.GetSuggestions(t.client, p.EnvironmentID)
+		if err != nil {
+			return "", t.overlayError(err, p.EnvironmentID)
+		}
+		return report.String(), nil
+	case "test_overlay_headers":
+		if _, err := overlay.TestHeaders(t.client, p.EnvironmentID, p.Paths); err != nil {
+			return "", t.overlayError(err, p.EnvironmentID)
+		}
+		return "Sent. get_overlay_settings has the results within a minute.\n", nil
+	}
+	decision := overlay.Decision{Action: p.Decision, Repo: p.Repo, Store: p.Store, Folder: p.Folder, Services: p.Services}
+	if err := decision.Validate(); err != nil {
+		return "", errors.ValidationError(t.name, "decision", err.Error())
+	}
+	if err := overlay.Decide(t.client, p.EnvironmentID, decision); err != nil {
+		return "", t.overlayError(err, p.EnvironmentID)
+	}
+	return decision.String(), nil
 }
 
 func (t *ExtendedTool) overlayError(err error, id string) error {
@@ -240,6 +282,9 @@ func overlayPathText(p overlayPath) string {
 	}
 	if p.Lost > 0 {
 		parts = append(parts, fmt.Sprintf("%d without the header", p.Lost))
+	}
+	if p.Encrypted {
+		parts = append(parts, "over TLS, where the header can't be read: the baseline's "+p.Callee.Name+" answers")
 	}
 	if p.MaybeLost > 0 {
 		parts = append(parts, fmt.Sprintf("%d without the header that may have been another environment's", p.MaybeLost))

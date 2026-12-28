@@ -105,6 +105,7 @@ func setupCommands() {
 	rootCmd.AddCommand(NewAPICmd(c))
 	rootCmd.AddCommand(NewGetCmd(c))
 	rootCmd.AddCommand(NewSetCmd(c))
+	rootCmd.AddCommand(NewTestCmd(c))
 	rootCmd.AddCommand(NewUpgradeCmd())
 	rootCmd.AddCommand(NewModeCmd())
 	rootCmd.AddCommand(app.NewAddCmd(c))

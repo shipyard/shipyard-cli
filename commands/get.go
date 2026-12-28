@@ -36,6 +36,7 @@ func NewGetCmd(c client.Client) *cobra.Command {
 	cmd.AddCommand(env.NewGetEnvironmentCmd(c))
 	cmd.AddCommand(env.NewGetOverlayCmd(c))
 	cmd.AddCommand(env.NewGetOverlayBaselineCmd(c))
+	cmd.AddCommand(env.NewGetOverlaySuggestionsCmd(c))
 	cmd.AddCommand(org.NewGetCurrentOrgCmd())
 	cmd.AddCommand(org.NewGetAllOrgsCmd(c))
 	cmd.AddCommand(services.NewGetServicesCmd(c))

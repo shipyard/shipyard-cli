@@ -299,9 +299,9 @@ overwrite state, or neither. Clients use this to decide what to ask you about.
 
 | Kind | Tools |
 |---|---|
-| Read-only | `get_environments`, `get_environment`, `get_build_history`, `get_failure_details`, `get_build_logs`, `get_overlay_traffic`, `get_overlay_settings`, `get_overlay_baseline`, `preview_overlay`, `get_env_vars`, `get_logs`, `get_services`, `get_volumes`, `get_snapshots`, `get_orgs`, `get_org`, `plan_application`, `port_forward` (returns a command, runs nothing) |
-| Destructive: overwrites, stops or removes something | `stop_environment`, `cancel_environment`, `rebuild_environment`, `update_branches`, `delete_detached`, `restart_service`, `put_env_vars`, `delete_env_var`, `reset_volume`, `load_snapshot`, `exec_service`, `set_org` (changes the org every later call targets), `telepresence_connect` (rewrites `~/.shipyard/kubeconfig` and your routes), `update_application` (overwrites an app's config and can unlink repos), `update_overlay` and `refresh_overlay_baseline` (can rebuild the environment), `create_application` (replaces an earlier create whose first build never started) |
-| Adds state only | `restart_environment`, `revive_environment`, `deploy_detached`, `create_snapshot` |
+| Read-only | `get_environments`, `get_environment`, `get_build_history`, `get_failure_details`, `get_build_logs`, `get_overlay_traffic`, `get_overlay_settings`, `get_overlay_baseline`, `get_overlay_suggestions`, `preview_overlay`, `get_env_vars`, `get_logs`, `get_services`, `get_volumes`, `get_snapshots`, `get_orgs`, `get_org`, `plan_application`, `port_forward` (returns a command, runs nothing) |
+| Destructive: overwrites, stops or removes something | `stop_environment`, `cancel_environment`, `rebuild_environment`, `update_branches`, `delete_detached`, `restart_service`, `put_env_vars`, `delete_env_var`, `reset_volume`, `load_snapshot`, `exec_service`, `set_org` (changes the org every later call targets), `telepresence_connect` (rewrites `~/.shipyard/kubeconfig` and your routes), `update_application` (overwrites an app's config and can unlink repos), `update_overlay` and `refresh_overlay_baseline` (can rebuild the environment), `decide_overlay_suggestion` (changes what every pull request runs), `create_application` (replaces an earlier create whose first build never started) |
+| Adds state only | `test_overlay_headers` (sends the baseline GET requests), `restart_environment`, `revive_environment`, `deploy_detached`, `create_snapshot` |
 
 ### Letting an assistant read without asking
 
@@ -411,7 +411,7 @@ hints. Remove the destructive tools from the server with `disabledTools`:
       "args": ["mcp", "serve"],
       "disabledTools": [
         "stop_environment", "cancel_environment", "rebuild_environment",
-        "update_branches", "update_overlay", "refresh_overlay_baseline", "delete_detached", "restart_service", "put_env_vars", "delete_env_var",
+        "update_branches", "update_overlay", "refresh_overlay_baseline", "decide_overlay_suggestion", "delete_detached", "restart_service", "put_env_vars", "delete_env_var",
         "reset_volume", "load_snapshot", "exec_service", "set_org",
         "telepresence_connect", "update_application", "create_application"
       ]
@@ -918,7 +918,7 @@ local server.
   (`apps:create`), `update_application`, `update_overlay`, `refresh_overlay_baseline` (`apps:update`), and
   `get_environments`, `get_environment`, `get_build_history`,
   `get_failure_details`, `get_build_logs`, `get_overlay_traffic`,
-  `get_overlay_settings`, `get_overlay_baseline`, `preview_overlay` (`envs:read`). Tools that reach your
+  `get_overlay_settings`, `get_overlay_baseline`, `get_overlay_suggestions`, `preview_overlay` (`envs:read`). Tools that reach your
   machine or a cluster directly, such as `exec_service`, `port_forward` and
   `telepresence_connect`, are never hosted. Hosted tools never return a
   `bypass_token`, in results or in errors: a preview URL asks whoever opens it

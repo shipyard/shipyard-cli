@@ -37,6 +37,10 @@ var annotations = map[string]ToolAnnotations{
 	"update_overlay":           {Title: "Update overlay settings", DestructiveHint: true},
 	"get_overlay_baseline":     {Title: "Get overlay baseline", ReadOnlyHint: true, IdempotentHint: true},
 	"refresh_overlay_baseline": {Title: "Refresh overlay baseline", DestructiveHint: true},
+	"get_overlay_suggestions":  {Title: "Get overlay suggestions", ReadOnlyHint: true, IdempotentHint: true},
+	// It changes what every pull request runs
+	"decide_overlay_suggestion": {Title: "Answer an overlay suggestion", DestructiveHint: true, IdempotentHint: true},
+	"test_overlay_headers":      {Title: "Test overlay headers"},
 
 	// Organizations. set_org rewrites the local CLI config, which changes the
 	// org every later call targets: an overwrite, not an addition.
