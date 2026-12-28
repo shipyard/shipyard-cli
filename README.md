@@ -304,6 +304,20 @@ shipyard get overlay-baseline {environment_uuid}
 shipyard rebuild overlay-baseline {environment_uuid}
 ```
 
+With the base environment's ID, see what would make every pull request smaller, and check which services keep requests in
+the pull request:
+
+```bash
+# How many services pull requests run, and what Shipyard suggests
+shipyard get overlay-suggestions {environment_uuid}
+
+# Say that the service api doesn't need the folder docs
+shipyard set overlay-suggestion {environment_uuid} --folder owner/repo:docs --service api
+
+# Send test requests. `shipyard get overlay` shows the results
+shipyard test overlay-headers {environment_uuid} --path /products
+```
+
 ### Revive a deleted environment
 
 ```bash

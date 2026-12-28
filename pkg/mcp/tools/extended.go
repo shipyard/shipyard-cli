@@ -72,6 +72,27 @@ var extendedToolDefinitions = map[string]ToolDefinition{
 			"call this only when get_overlay_baseline shows that it's behind.",
 		InputSchema: schemas.EnvironmentIDSchema(),
 	},
+	"get_overlay_suggestions": {
+		Name: "get_overlay_suggestions",
+		Description: "How many services a pull request that changes one service runs, why, and what would make it fewer: what " +
+			"Shipyard learned about data stores and folders, and where the repositories seem to keep migrations. For a pull " +
+			"request or a base environment.",
+		InputSchema: schemas.EnvironmentIDSchema(),
+	},
+	"decide_overlay_suggestion": {
+		Name: "decide_overlay_suggestion",
+		Description: "Approve one suggestion of get_overlay_suggestions, take an approval back, or dismiss a folder's. It applies " +
+			"to every pull request: show the user the suggestion, and call this only with their answer. Migration folders are a " +
+			"setting instead: update_overlay with migration_paths.",
+		InputSchema: schemas.DecideOverlaySuggestionSchema(),
+	},
+	"test_overlay_headers": {
+		Name: "test_overlay_headers",
+		Description: "Send the shared baseline a GET request for each path, to see which services pass the baggage header on. " +
+			"The requests reach the running baseline, so name only paths that change nothing. get_overlay_settings has the " +
+			"results within a minute.",
+		InputSchema: schemas.TestOverlayHeadersSchema(),
+	},
 	"preview_overlay": {
 		Name: "preview_overlay",
 		Description: "What a pull request's next build would run with changed overlay settings, without saving them. " +
@@ -167,6 +188,8 @@ func (t *ExtendedTool) Execute(ctx context.Context, params json.RawMessage) (str
 		return t.executeGetOverlayTraffic(params)
 	case "get_overlay_settings", "preview_overlay", "update_overlay", "get_overlay_baseline", "refresh_overlay_baseline":
 		return t.executeOverlay(params)
+	case "get_overlay_suggestions", "decide_overlay_suggestion", "test_overlay_headers":
+		return t.executeOverlaySuggestions(params)
 	case "get_env_vars":
 		return t.executeGetEnvVars(params)
 	case "put_env_vars":

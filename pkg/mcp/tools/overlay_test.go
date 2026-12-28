@@ -176,3 +176,36 @@ func TestOverlayBaselineTools(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestOverlaySuggestionTools(t *testing.T) {
+	rec := &recordingRequester{resp: []byte(`{"data":{}}`)}
+	out, sent, err := runOverlayTool(t, rec, "decide_overlay_suggestion",
+		`{"environment_id":"env-123","decision":"approve","repo":"a/b","folder":"docs","services":["api"]}`)
+	if err != nil || rec.method != "POST" || !strings.Contains(rec.uri, "environment/env-123/overlay/suggestions?org=acme") ||
+		sent != `{"folder":"docs","repo":"a/b","services":["api"]}` || !strings.Contains(out, "Approved") {
+		t.Errorf("err = %v, sent %s %s %s, got %q", err, rec.method, rec.uri, sent, out)
+	}
+	rec = &recordingRequester{resp: []byte(`{"data":{"sent":true}}`)}
+	if _, sent, err := runOverlayTool(t, rec, "test_overlay_headers", `{"environment_id":"env-123","paths":["/a"]}`); err != nil ||
+		!strings.Contains(rec.uri, "/overlay/header-test") || sent != `{"paths":["/a"]}` {
+		t.Errorf("err = %v, sent %s %s", err, rec.uri, sent)
+	}
+	for name, params := range map[string]string{
+		"decide_overlay_suggestion": `{"environment_id":"env-123","decision":"approve","repo":"a/b"}`,
+		"get_overlay_suggestions":   `{}`,
+		"test_overlay_headers":      `{}`,
+	} {
+		rec := &recordingRequester{}
+		if _, _, err := runOverlayTool(t, rec, name, params); err == nil || rec.uri != "" {
+			t.Errorf("%s: err = %v, request %q", name, err, rec.uri)
+		}
+	}
+}
+
+func TestOverlayTrafficSaysWhatIsEncrypted(t *testing.T) {
+	out, _ := overlayTrafficOutput(t, `{"data":{"status":"ok","paths":[{"caller":{"repo":"a/b","name":"web"},"callee":{"repo":"a/b","name":"api"},
+	  "connections":true,"count":0,"measured":true,"encrypted":true}],"not_reached":[]}}`)
+	if want := "- web -> api: over TLS, where the header can't be read: the baseline's api answers\n"; !strings.Contains(out, want) {
+		t.Errorf("missing %q in %q", want, out)
+	}
+}

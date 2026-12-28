@@ -62,6 +62,14 @@ type Settings struct {
 	MaxServices      int      `json:"max_services"`
 	ForwardHeader    bool     `json:"forward_header"`
 	HeaderTestPaths  []string `json:"header_test_paths"`
+	// HeaderTest is nil before the first test
+	HeaderTest *struct {
+		TestedAt *string `json:"tested_at"`
+		Requests []struct {
+			Path   string `json:"path"`
+			Status *int   `json:"status"`
+		} `json:"requests"`
+	} `json:"header_test"`
 	// Of a pull request
 	ForceFull    bool `json:"force_full"`
 	SeparateData bool `json:"separate_data"`
@@ -77,7 +85,11 @@ type Settings struct {
 		Header      *struct {
 			Forwards  *bool    `json:"forwards"`
 			DroppedTo []string `json:"dropped_to"`
+			// EncryptedTo are services it calls over TLS, where the header can't be read
+			EncryptedTo []string `json:"encrypted_to"`
 		} `json:"header"`
+		// Lock says whether the baseline's database refuses schema changes. nil before a pull request used it
+		Lock *string `json:"lock"`
 	} `json:"services"`
 	Schedulers []service `json:"schedulers"`
 }
@@ -175,6 +187,9 @@ func do(c client.Client, method, id, resource string, payload map[string]any, an
 	body, err := c.Requester.Do(method, uri.CreateResourceURI("", "environment", id, resource, params), "application/json", sent)
 	if err != nil {
 		return nil, err
+	}
+	if answer == nil {
+		return body, nil
 	}
 	if err := json.Unmarshal(body, answer); err != nil {
 		return nil, fmt.Errorf(errUnexpected+": %w", err)
@@ -286,6 +301,16 @@ func (s *Settings) String() string {
 	if len(s.HeaderTestPaths) > 0 {
 		fmt.Fprintf(&b, "- Test requests (header_test_paths): %s\n", strings.Join(s.HeaderTestPaths, ", "))
 	}
+	if s.HeaderTest != nil && s.HeaderTest.TestedAt != nil && len(s.HeaderTest.Requests) > 0 {
+		results := make([]string, len(s.HeaderTest.Requests))
+		for i, r := range s.HeaderTest.Requests {
+			results[i] = r.Path + " no answer"
+			if r.Status != nil {
+				results[i] = fmt.Sprintf("%s %d", r.Path, *r.Status)
+			}
+		}
+		fmt.Fprintf(&b, "- Tested at %s: %s\n", *s.HeaderTest.TestedAt, strings.Join(results, ", "))
+	}
 	if !s.ClusterSupported {
 		b.WriteString("WARNING: the cluster needs an update first. Until then every pull request runs every service.\n")
 	}
@@ -330,6 +355,12 @@ func (s *Settings) String() string {
 		}
 		if h := svc.Header; h != nil && h.Forwards != nil && !*h.Forwards {
 			fmt.Fprintf(&b, "; drops the baggage header in calls to %s", strings.Join(h.DroppedTo, ", "))
+		}
+		if h := svc.Header; h != nil && len(h.EncryptedTo) > 0 {
+			fmt.Fprintf(&b, "; calls %s over TLS, where the baggage header can't be read", strings.Join(h.EncryptedTo, ", "))
+		}
+		if svc.Lock != nil && *svc.Lock != "locked" {
+			fmt.Fprintf(&b, "; doesn't refuse schema changes (%s)", words(*svc.Lock))
 		}
 		b.WriteString("\n")
 	}

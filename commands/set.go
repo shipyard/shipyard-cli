@@ -23,6 +23,7 @@ func NewSetCmd(c client.Client) *cobra.Command {
 	cmd.AddCommand(NewSetOrgCmd())
 	cmd.AddCommand(NewSetTokenCmd())
 	cmd.AddCommand(env.NewSetOverlayCmd(c))
+	cmd.AddCommand(env.NewSetOverlaySuggestionCmd(c))
 
 	return cmd
 }

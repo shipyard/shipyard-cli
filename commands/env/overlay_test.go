@@ -86,3 +86,40 @@ func TestOverlayBaseline(t *testing.T) {
 		}
 	}
 }
+
+func TestOverlaySuggestionCommands(t *testing.T) {
+	for args, want := range map[string]string{
+		"set --folder a/b:docs --service api":     `/overlay/suggestions {"folder":"docs","repo":"a/b","services":["api"]}`,
+		"set --folder a/b:docs --dismiss":         `/overlay/suggestions {"dismiss":true,"folder":"docs","repo":"a/b"}`,
+		"set --store a/b:redis --withdraw":        `/overlay/suggestions {"approve":false,"store":{"repo":"a/b","name":"redis"}}`,
+		"test":                                    `/overlay/header-test {}`,
+		"test --path /a --path /b":                `/overlay/header-test {"paths":["/a","/b"]}`,
+		"set":                                     "",
+		"set --folder docs --dismiss":             "",
+		"set --folder a/b:docs":                   "",
+		"set --store a/b:r --folder a/b:f":        "",
+		"set --folder a/b:f --dismiss --withdraw": "",
+	} {
+		r := &overlayRequester{}
+		c := client.New(r, func() string { return "" })
+		fields := strings.Fields(args)
+		cmd := NewSetOverlaySuggestionCmd(c)
+		if fields[0] == "test" {
+			cmd = NewTestOverlayHeadersCmd(c)
+		}
+		cmd.SetArgs(append([]string{"12345"}, fields[1:]...))
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		err := cmd.Execute()
+		if want == "" {
+			if err == nil || r.method != "" {
+				t.Errorf("%s: err = %v, sent %s", args, err, r.method)
+			}
+			continue
+		}
+		sent, _ := json.Marshal(r.body)
+		if got := r.uri + " " + string(sent); err != nil || r.method != "POST" || !strings.HasSuffix(got, "/environment/12345"+want) {
+			t.Errorf("%s: err = %v, sent %s %s", args, err, r.method, got)
+		}
+	}
+}

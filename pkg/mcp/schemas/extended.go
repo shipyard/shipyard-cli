@@ -336,3 +336,45 @@ func UpdateOverlaySchema() map[string]interface{} {
 		"required":   []string{"environment_id"},
 	}
 }
+
+// DecideOverlaySuggestionSchema is the input for decide_overlay_suggestion.
+func DecideOverlaySuggestionSchema() map[string]interface{} {
+	text := func(description string) map[string]interface{} {
+		return map[string]interface{}{"type": "string", "description": description}
+	}
+	return map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"environment_id": text("Environment ID, of a base environment"),
+			"decision": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"approve", "withdraw", "dismiss"},
+				"description": "approve: rely on it. withdraw: take an approval back. dismiss: don't suggest this folder again",
+			},
+			"repo":   text("owner/name of the repository of the store or folder"),
+			"store":  text("Service name of the data store. This or folder"),
+			"folder": text("The folder. This or store"),
+			"services": map[string]interface{}{
+				"type": "array", "items": map[string]interface{}{"type": "string"},
+				"description": "With approve: the services the suggestion names, or those of them that the user agreed to, as name or " +
+					"owner/repo:name. Of a folder: those that don't need it",
+			},
+		},
+		"required": []string{"environment_id", "decision", "repo"},
+	}
+}
+
+// TestOverlayHeadersSchema is the input for test_overlay_headers.
+func TestOverlayHeadersSchema() map[string]interface{} {
+	return map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"environment_id": map[string]interface{}{"type": "string", "description": "Environment ID, of a base environment"},
+			"paths": map[string]interface{}{
+				"type": "array", "items": map[string]interface{}{"type": "string"},
+				"description": "Paths to request, such as /cart. They aren't saved. Without any: header_test_paths of the settings",
+			},
+		},
+		"required": []string{"environment_id"},
+	}
+}
